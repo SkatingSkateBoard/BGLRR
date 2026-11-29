@@ -5,7 +5,7 @@ import { Eye, EyeOff } from "lucide-react"
 
 export function InputField({
     id, name, placeholder, className, type = "", value, onChange, error, hideErrorText = false,
-    maxLength, // 👈 1. Destructure maxLength here
+    maxLength, inputMode, required = false,
 }: {
     id: string
     name: string
@@ -16,7 +16,9 @@ export function InputField({
     onChange?: (value: string) => void
     error?: string
     hideErrorText?: boolean
-    maxLength?: number // 👈 2. Add TypeScript definition
+    maxLength?: number
+    inputMode?: "text" | "numeric" | "tel" | "email"
+    required?: boolean
 }) {
     const [showPassword, setShowPassword] = React.useState(false)
     const isPassword = type === "password"
@@ -33,7 +35,8 @@ export function InputField({
                     type={inputType}
                     placeholder=" "
                     value={value ?? ""}
-                    maxLength={maxLength} // 👈 3. Forward it to the native input element
+                    maxLength={maxLength}
+                    inputMode={inputMode}
                     onChange={(e) => onChange?.(e.target.value)}
                     className={`${inputClass} peer w-full text-[17px] pt-4 ${isPassword ? "pr-10" : ""} ${error ? "border-red-500" : ""}`}
                 />
@@ -46,6 +49,7 @@ export function InputField({
     peer-not-placeholder-shown:text-xs ${error ? "text-red-500" : "text-gray-400 peer-focus:text-gray-400 peer-not-placeholder-shown:text-gray-400"}`}
                 >
                     {placeholder}
+                    {required && <span className="ml-0.5 text-red-600" aria-hidden="true">*</span>}
                 </label>
 
                 {isPassword && (

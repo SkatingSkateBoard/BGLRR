@@ -15,6 +15,7 @@ import { Checkbox } from "@/components/resident-comps/register-comps/Checkbox"
 import { ScrollableBox } from "@/components/resident-comps/register-comps/ScrollableBox"
 import { ErrorBox } from "@/components/resident-comps/register-comps/ErrorInfo"
 import { useRegistrationForm } from "@/components/context/RegistrationContext"
+import { RequiredNote } from "./register-comps/RequiredIndicator";
 import { createPortal } from "react-dom";
 
 import {useRouter} from "next/navigation";
@@ -40,7 +41,7 @@ export function MyCarousel({ signUp }: { signUp: (formData: any) => Promise<{ su
 
   const router = useRouter();
 
-  const [isLoading, setIsLoading] = React.useState(false) 
+  const [isLoading, setIsLoading] = React.useState(false)
 
   const [outerApi, setOuterApi] = React.useState<CarouselApi>()
   const innerApis = React.useRef<Map<number, NonNullable<CarouselApi>>>(new Map())
@@ -145,11 +146,9 @@ const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
       return;
     }
 
-    
-
     setShowError(false);
     console.log("Submitting context form data directly to database table:", formData);
-    setIsLoading(true) 
+    setIsLoading(true)
 
     try {
       const result = await signUp(formData);
@@ -163,15 +162,15 @@ const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
       sessionStorage.setItem("otpSource", "signup");
 
       router.push("/pwa/resident/otp");
-      
+
     } catch (err) {
       console.error("Failed to process resident submission context data:", err);
     } finally {
-      // 👈 3. Always turn loading OFF when done or if a crash happens
-      setIsLoading(false) 
+      // Always turn loading off when done or if a crash happens
+      setIsLoading(false)
     }
   };
-  
+
   const handleNext = () => {
      if (!outerApi || isLoading) return
     setShowError(false)
@@ -217,6 +216,7 @@ const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     document.addEventListener("keydown", handleEscape)
     return () => document.removeEventListener("keydown", handleEscape)
   }, [isPreviewOpen])
+
   return (
     <div className="flex flex-col w-full mx-auto">
       {showError && (
@@ -224,6 +224,8 @@ const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
           <ErrorBox message="Fix the highlighted fields before moving forward." />
         </div>
       )}
+
+      <RequiredNote />
 
       <div className="flex flex-row justify-between w-full gap-3 px-5 h-2.5">
         <div className={`${handleProgressBar} ${currentOuter >= 0 ? "bg-[rgb(32,32,162)]" : "bg-[rgb(217,217,217)]"}`} />
@@ -241,30 +243,30 @@ const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
 
               <CarouselItem className="flex flex-col gap-2 w-full">
                 <div className="flex flex-row gap-2">
-                  <InputField id="firstName" name="firstName" placeholder="First Name" className="flex-3"
+                  <InputField id="firstName" name="firstName" placeholder="First Name" required className="flex-3"
                     value={formData.first_name || ""} onChange={(v) => updateForm({ first_name: v })} error={errors.first_name} hideErrorText  />
                   <InputField id="suffix" name="suffix" placeholder="Suffix" className="flex-1"
                     value={formData.suffix || ""} onChange={(v) => updateForm({ suffix: v })} />
                 </div>
                 <InputField id="middleName" name="middleName" placeholder="Middle Name" className="w-full"
                   value={formData.middle_name || ""} onChange={(v) => updateForm({ middle_name: v })} />
-                <InputField id="lastName" name="lastName" placeholder="Last Name" className="w-full"
+                <InputField id="lastName" name="lastName" placeholder="Last Name" required className="w-full"
                   value={formData.last_name || ""} onChange={(v) => updateForm({ last_name: v })} error={errors.last_name} hideErrorText  />
-                <InputField id="emailAddress" name="email" placeholder="Email Address" className="w-full"
+                <InputField id="emailAddress" name="email" placeholder="Email Address" required className="w-full"
                   value={formData.email || ""} onChange={(v) => updateForm({ email: v })} error={errors.email} hideErrorText />
-                <InputField id="phoneNumber" name="phone" placeholder="Phone Number" className="w-full"
+                <InputField id="phoneNumber" name="phone" placeholder="Phone Number" required className="w-full"
                   value={formData.phone || ""} onChange={(v) => updateForm({ phone: v })} error={errors.phone} maxLength={11} hideErrorText  />
               </CarouselItem>
 
               <CarouselItem className="flex flex-col gap-2 w-full">
                 <div className="flex flex-row gap-2">
-                  <InputField id="age" name="age" placeholder="Age" className="flex-2"
+                  <InputField id="age" name="age" placeholder="Age" required className="flex-2"
                     value={formData.age?.toString() ?? ""} onChange={(v) => {const cleanValue = v.replace(/\D/g, ""); updateForm({ age: cleanValue === "" ? "" : Number(cleanValue) });}}  />
-                  <DropdownField id="sex" name="sex" placeholder="Sex" className="flex-1 capitalize"
+                  <DropdownField id="sex" name="sex" placeholder="Sex" required className="flex-1 capitalize"
                     options={["male", "female"]} value={formData.sex || ""}
                     onChange={(v) => updateForm({ sex: v as "male" | "female" })} error={errors.sex}  />
                 </div>
-                <InputField id="password" name="password" placeholder="Password" type="password" className="w-full"
+                <InputField id="password" name="password" placeholder="Password" type="password" required className="w-full"
                   value={formData.password || ""} onChange={(v) => updateForm({ password: v })} error={errors.password} />
                 <div className="flex flex-row gap-2 items-center mb-3">
                   <CircleQuestionMark size={20} className="text-gray-400 shrink-0" />
@@ -272,7 +274,7 @@ const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
                     Your password must be at least 8 characters long and contain at least one uppercase letter, one lowercase letter, one number, and one special character.
                   </p>
                 </div>
-                <InputField id="confirmpass" name="confirmpassword" placeholder="Confirm Password" type="password" className="w-full"
+                <InputField id="confirmpass" name="confirmpassword" placeholder="Confirm Password" type="password" required className="w-full"
                   value={formData.confirmPassword || ""} onChange={(v) => updateForm({ confirmPassword: v })} error={errors.confirmPassword}  />
               </CarouselItem>
 
@@ -292,6 +294,7 @@ const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
                   id="haveOccupancy"
                   name="haveOccupancy"
                   placeholder="Do you have a permanent occupancy here?"
+                  required
                   className="flex-1"
                   options={["Yes", "No"]}
                   value={formData.has_permanent_address ? "Yes" : "No"}
@@ -314,6 +317,7 @@ const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
                       id="permanentAddress"
                       name="permanentAddress"
                       placeholder="Permanent Address"
+                      required
                       className="w-full"
                       value={formData.current_address || ""}
                       onChange={(v) => updateForm({ current_address: v })}
@@ -334,6 +338,7 @@ const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
                       id="haveReason"
                       name="haveReason"
                       placeholder="Reason?"
+                      required
                       className="flex-1"
                       options={["rent", "work", "others"]}
                       value={formData.reason || ""}
@@ -362,6 +367,7 @@ const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
                       id="temporaryAddress"
                       name="temporaryAddress"
                       placeholder="What is your temporary address?"
+                      required
                       className="w-full"
                       value={formData.current_address || ""}
                       onChange={(v) => updateForm({ current_address: v })}
@@ -375,13 +381,14 @@ const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
                       </p>
                     </div>
 
-                    {/* --- NEW FILE UPLOAD & THUMBNAIL PREVIEW --- */}
+                    {/* --- FILE UPLOAD & THUMBNAIL PREVIEW --- */}
                     <div className="flex flex-col gap-1.5 mt-1">
                       <label
                         htmlFor="occupancyProof"
                         className="text-xs font-medium text-gray-600"
                       >
                         Upload Proof of Accommodation (e.g., lease agreement, utility bill, etc.)
+                        <span className="ml-0.5 text-red-600" aria-hidden="true">*</span>
                       </label>
 
                       <div className="flex items-center gap-3">
@@ -479,6 +486,7 @@ const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
                       onChange={(v) => updateForm({ medical_description: v })}
                       error={errors.medical_description}
                       hideErrorText
+                      required
                     />
                     <div className="flex flex-row gap-2 items-center mb-3">
                       <CircleQuestionMark size={20} className="text-gray-400 shrink-0" />
@@ -493,6 +501,7 @@ const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
                   id="emergencyContactName"
                   name="emergencyContactName"
                   placeholder="Emergency Contact Person Name"
+                  required
                   className="w-full"
                   value={formData.emergency_person || ""}
                   onChange={(v) => updateForm({ emergency_person: v })}
@@ -502,9 +511,12 @@ const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
                   id="emergencyContactNumber"
                   name="emergencyContactNumber"
                   placeholder="Emergency Contact Person Number"
+                  required
+                  inputMode="numeric"
+                  maxLength={11}
                   className="w-full"
                   value={formData.emergency_contact_number || ""}
-                  onChange={(v) => updateForm({ emergency_contact_number: v })}
+                  onChange={(v) => updateForm({ emergency_contact_number: v.replace(/\D/g, "") })}
                   error={errors.emergency_contact_number}
                 />
               </CarouselItem>
@@ -562,7 +574,7 @@ const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
                   checked={!!formData.terms}
                   onChange={(v) => updateForm({ terms: !!v })}
                   error={errors.terms}
-                  
+                  required
                 />
               </CarouselItem>
             </InnerCarousel>
@@ -572,10 +584,10 @@ const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
       </Carousel>
 
       <div className="flex flex-col items-center gap-2 mt-4" shrink-0="true">
-        <Button 
-          className={buttonClass} 
-          onClick={handleNext} 
-          disabled={(!canNext && !isLastStep) || isLoading} // 👈 Disabled when active
+        <Button
+          className={buttonClass}
+          onClick={handleNext}
+          disabled={(!canNext && !isLastStep) || isLoading} // Disabled when active
         >
           {isLoading ? (
             <>
@@ -588,11 +600,11 @@ const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
             "Next"
           )}
         </Button>
-        
-        <Button 
-          className={`${buttonClass} bg-gray-700`} 
-          onClick={handlePrev} 
-          disabled={!canPrev || isLoading} // 👈 Back disabled during loading
+
+        <Button
+          className={`${buttonClass} bg-gray-700`}
+          onClick={handlePrev}
+          disabled={!canPrev || isLoading} // Back disabled during loading
         >
           Back
         </Button>
