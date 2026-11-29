@@ -28,6 +28,20 @@ export type SubmitBlotterResult =
   | { ok: true; id: number }
   | { ok: false; error: string };
 
+export type MyBlotterRow = {
+  id: number;
+  blotter_type: string;
+  appointment_date: string | null; // requested day while pending, confirmed day once scheduled
+  appointment_time: string | null; // set by the operator
+  blotter_status: "pending" | "scheduled" | "rejected" | "completed";
+  rejection_reason: string | null;
+  created_at: string;
+};
+
+export type MyBlottersResult =
+  | { success: true; data: MyBlotterRow[] }
+  | { success: false; error: string };
+
 // Today's date in Manila, as YYYY-MM-DD.
 function manilaToday(): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila" }).format(new Date());
@@ -79,7 +93,7 @@ export async function submitBlotterReport(
       location: input.location || null,
       requested_help: input.requestedHelp,
       appointment_date: input.requestedDate, // requested day until the operator schedules
-      appointment_time: null,                // set by the operator
+      appointment_time: null, // set by the operator
       blotter_status: "pending",
     })
     .select("id")
@@ -92,4 +106,29 @@ export async function submitBlotterReport(
 
   revalidatePath("/pwa/resident/dashboard");
   return { ok: true, id: data.id };
+}
+
+/** The signed-in resident's own blotter reports, newest first. */
+export async function getMyBlottersAction(): Promise<MyBlottersResult> {
+  const residentId = await getCurrentResidentId();
+  if (!residentId) {
+    return { success: false, error: "Please log in again." };
+  }
+
+  const supabase = await createClient();
+
+  const { data, error } = await supabase
+    .from("tbl_appointment_blotter")
+    .select(
+      "id, blotter_type, appointment_date, appointment_time, blotter_status, rejection_reason, created_at",
+    )
+    .eq("resident_id", residentId)
+    .order("created_at", { ascending: false });
+
+  if (error) {
+    console.error("Load resident blotters failed:", error.message);
+    return { success: false, error: "Could not load your requests." };
+  }
+
+  return { success: true, data: (data ?? []) as MyBlotterRow[] };
 }

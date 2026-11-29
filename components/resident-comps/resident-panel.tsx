@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { getAnnouncementsAction, type AnnouncementRow } from "@/app/actions/announcement-actions";
-import BlotterReportingForm from "@/components/resident-comps/blotter-form";
+import BlotterReportingForm from "@/components/resident-comps/blotter";
 export type ResidentPanel = "account" | "history" | "announcements" | "blotter";
 
 interface ResidentPanelsProps {
@@ -285,13 +285,16 @@ export function ResidentPanels({ panel, fullScreen = false }: ResidentPanelsProp
           ? "Not supported in this browser."
           : "Lets you call for help by voice.";
 
+  // The blotter is its own full-screen page with its own back button.
+  if (panel === "blotter") {
+    return <BlotterReportingForm />;
+  }
+
   const title =
-  panel === "account"
-    ? "Account & App Settings"
-    : panel === "history"
-      ? "Emergency History"
-      : panel === "blotter"
-        ? "Blotter Report"
+    panel === "account"
+      ? "Account & App Settings"
+      : panel === "history"
+        ? "Emergency History"
         : "Announcement Inbox";
 
   return (
@@ -444,7 +447,6 @@ export function ResidentPanels({ panel, fullScreen = false }: ResidentPanelsProp
             )}
           </div>
         )}
-        {panel === "blotter" && <BlotterReportingForm />}
       </section>
     </main>
   );
