@@ -1,248 +1,194 @@
-  "use client";
+"use client";
 
-  import React, { use, useState, useEffect, useRef } from "react";
-  import { useSearchParams, useRouter } from "next/navigation";
-  import { 
-    LiveKitRoom, 
-    RoomAudioRenderer,
-    useParticipants,
-    useLocalParticipant,
-    useRoomContext,
-  } from "@livekit/components-react";
-  import { useKrispNoiseFilter } from "@livekit/components-react/krisp";
-  import { createClient } from "@/utils/supabase/client";
-  import { Track } from 'livekit-client';
+import { use, useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams, useRouter } from "next/navigation";
+import {
+  useLocalParticipant,
+  useParticipants,
+  useRoomContext,
+} from "@livekit/components-react";
+import { useKrispNoiseFilter } from "@livekit/components-react/krisp";
+import { Track } from "livekit-client";
+import { createClient } from "@/utils/supabase/client";
+import CallShell from "@/components/call/call-shell";
+import type { LatLng } from "@/app/hooks/useLiveLocation";
 
-  import styles from "./page.module.css";
+import styles from "./page.module.css";
 
-  interface PageProps {
-    params: Promise<{ "room-id": string }>;
+const DASHBOARD = "/pwa/resident/dashboard";
+const SNAPSHOT_MS = 60000;
+
+interface PageProps {
+  params: Promise<{ "room-id": string }>;
+}
+
+export default function CallPage({ params }: PageProps) {
+  const { "room-id": roomId } = use(params);
+  const searchParams = useSearchParams();
+  const router = useRouter();
+  const token = searchParams.get("token");
+  const serverUrl = process.env.NEXT_PUBLIC_LIVEKIT_URL || "ws://localhost:7880";
+  const [supabase] = useState(() => createClient());
+
+  // "emergency-42" -> 42
+  const emergencyId = Number(roomId.replace("emergency-", ""));
+  const latestFixRef = useRef<LatLng | null>(null);
+
+  // Saves the latest GPS fix to SQL. Only used for the durable snapshot, not live tracking.
+  const saveSnapshot = useCallback(async () => {
+    const fix = latestFixRef.current;
+    if (!fix || Number.isNaN(emergencyId)) return;
+    const { error } = await supabase
+      .from("tbl_emergency_req")
+      .update({
+        current_latitude: fix.lat,
+        current_longitude: fix.lng,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", emergencyId);
+    if (error) console.error("Failed to save location snapshot:", error.message);
+  }, [supabase, emergencyId]);
+
+  // Called by the shell on every GPS fix. The first fix saves right away.
+  const handleFix = useCallback(
+    (fix: LatLng) => {
+      const isFirst = latestFixRef.current === null;
+      latestFixRef.current = fix;
+      if (isFirst) saveSnapshot();
+    },
+    [saveSnapshot]
+  );
+
+  // Saves every 60 seconds while the screen is open, even after the call ends.
+  useEffect(() => {
+    const timer = setInterval(saveSnapshot, SNAPSHOT_MS);
+    return () => clearInterval(timer);
+  }, [saveSnapshot]);
+
+  // All hooks are above this line. Early returns come after them.
+  if (!token) {
+    return (
+      <div className={`${styles.errorPage} flex h-screen items-center justify-center p-4 text-center`}>
+        <div className={`${styles.errorPanel} max-w-sm p-6 rounded-2xl`}>
+          <p className="text-red-400 font-medium">Error: No access token provided.</p>
+        </div>
+      </div>
+    );
   }
 
-  export default function CallPage({ params }: PageProps) {
-    const searchParams = useSearchParams();
-    const unwrappedParams = use(params);
-    const roomId = unwrappedParams["room-id"];
-    
-    const token = searchParams.get("token");
-    const serverUrl = process.env.NEXT_PUBLIC_LIVEKIT_URL || "ws://localhost:7880";
-    const router = useRouter();
-    const supabase = createClient();
+  return (
+    <main className={`${styles.page} h-dvh font-sans antialiased overflow-hidden select-none`}>
+      <CallShell
+        role="resident"
+        emergencyId={emergencyId}
+        roomKey={roomId}
+        supabase={supabase}
+        initialToken={token}
+        initialServerUrl={serverUrl}
+        // Reuses the URL token. If it has expired, Rejoin fails until we add a resident token action.
+        fetchToken={async () => ({ token, serverUrl })}
+        onExit={() => router.replace(DASHBOARD)}
+        onMyFix={handleFix}
+        callPanel={<ResidentCallPanel roomId={roomId} />}
+      />
+    </main>
+  );
+}
 
-    //ping watchposition
-  const lastPingTimeRef = useRef<number>(0);
-  const lastCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
+function ResidentCallPanel({ roomId }: { roomId: string }) {
+  const room = useRoomContext();
+  const participants = useParticipants();
+  const { localParticipant } = useLocalParticipant();
+
+  const [time, setTime] = useState(0);
+
+  // Krisp noise filter, enabled once the mic track exists.
+  const micTrack = localParticipant?.getTrackPublication(Track.Source.Microphone);
+  const { isNoiseFilterEnabled, setNoiseFilterEnabled, isNoiseFilterPending } = useKrispNoiseFilter();
 
   useEffect(() => {
-    if (!token || !("geolocation" in navigator)) return;
-
-    const PING_INTERVAL_MS = 5000;
-    // Extract numeric ID from "emergency-42" -> 42
-    const numericEmergencyId = Number(roomId.replace("emergency-", ""));
-    if (Number.isNaN(numericEmergencyId)) return;
-
-    const watchId = navigator.geolocation.watchPosition(
-      async (position) => {
-        const now = Date.now();
-
-        if (now - lastPingTimeRef.current < PING_INTERVAL_MS) {
-          return;
-        }
-
-        const { latitude, longitude } = position.coords;
-
-        // Skip DB update if resident hasn't moved at least ~5 meters
-        const prev = lastCoordsRef.current;
-        if (
-          prev &&
-          Math.abs(latitude - prev.lat) < 0.00005 &&
-          Math.abs(longitude - prev.lng) < 0.00005
-        ) {
-          console.log("GPS ping skipped (stationary)");
-          return;
-        }
-
-        lastPingTimeRef.current = now;
-        lastCoordsRef.current = { lat: latitude, lng: longitude };
-
-        const { error } = await supabase
-          .from("tbl_emergency_req")
-          .update({
-            current_latitude: latitude,
-            current_longitude: longitude,
-            updated_at: new Date().toISOString(),
-          })
-          .eq("id", numericEmergencyId);
-
-        if (error) {
-          console.error("Failed to update emergency location:", error.message);
-        }
-
-        console.log(`Updated location to (${latitude}, ${longitude}) for emergency ID ${numericEmergencyId}`);
-      },
-      (error) => {
-        console.error("GPS watch error:", error.message);
-      },
-      {
-        enableHighAccuracy: true,
-        timeout: 10000,
-        maximumAge: 0,
-      }
-    );
-
-    // Stop watching GPS as soon as the call ends or user leaves the page
-    return () => {
-      navigator.geolocation.clearWatch(watchId);
-    };
-  }, [token, roomId]); // Removed `supabase` so watchPosition doesn't reset on re-renders
-
-    
-
-    if (!token) {
-      return (
-        <div className={`${styles.errorPage} flex h-screen items-center justify-center p-4 text-center`}>
-          <div className={`${styles.errorPanel} max-w-sm p-6 rounded-2xl`}>
-            <p className="text-red-400 font-medium">Error: No access token provided.</p>
-          </div>
-        </div>
-      );
+    if (micTrack && !isNoiseFilterEnabled && !isNoiseFilterPending) {
+      setNoiseFilterEnabled(true).catch((err) => {
+        console.warn("Krisp failed to load:", err);
+      });
     }
+  }, [micTrack, isNoiseFilterEnabled, isNoiseFilterPending, setNoiseFilterEnabled]);
 
-    return (
-      <main className={`${styles.page} h-screen font-sans antialiased overflow-hidden select-none`}>
-        <LiveKitRoom
-          video={false}
-          audio={true}
-          token={token}
-          serverUrl={serverUrl}
-          connectOptions={{ autoSubscribe: true }}
-          onDisconnected={() => {
-            router.push("/pwa/resident/dashboard"); 
-          }}
-        >
-          <CallInterface roomId={roomId} />
-          <RoomAudioRenderer />
-        </LiveKitRoom>
-      </main>
-    );
-  }
+  useEffect(() => {
+    const timer = setInterval(() => setTime((prev) => prev + 1), 1000);
+    return () => clearInterval(timer);
+  }, []);
 
-  function CallInterface({ roomId }: { roomId: string }) {
-    const router = useRouter();
-    const room = useRoomContext();
-    const participants = useParticipants();
-    const { localParticipant } = useLocalParticipant();
-    
-    const [isMuted, setIsMuted] = useState(false);
-    const [time, setTime] = useState(0);
-    const [hadOperator, setHadOperator] = useState(false);
+  const formatTime = (seconds: number) => {
+    const mins = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    return `${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
+  };
 
-    const micTrack = localParticipant?.getTrackPublication(Track.Source.Microphone);
-    const { isNoiseFilterEnabled, setNoiseFilterEnabled, isNoiseFilterPending } = useKrispNoiseFilter();
+  const operatorIn = participants.some((p) => p.identity.startsWith("Operator-"));
+  const responderIn = participants.some((p) => p.identity.startsWith("Responder-"));
+  const active = operatorIn || responderIn;
 
-    useEffect(() => {
-      if (micTrack && !isNoiseFilterEnabled && !isNoiseFilterPending) {
-        setNoiseFilterEnabled(true).catch((err) => {
-          console.warn('Krisp failed to load:', err);
-        });
-      }
-    }, [micTrack, isNoiseFilterEnabled, isNoiseFilterPending, setNoiseFilterEnabled]);
+  const headline = responderIn
+    ? "Responder Connected"
+    : operatorIn
+    ? "Connected to Operator"
+    : "Emergency Dispatched";
 
-    useEffect(() => {
-      const timer = setInterval(() => setTime((prev) => prev + 1), 1000);
-      return () => clearInterval(timer);
-    }, []);
+  const description = responderIn
+    ? "A responder has joined. Please stay on the line."
+    : operatorIn
+    ? "An operator is online. Please speak clearly into your device."
+    : "Line open. Waiting for a responder. Do not hang up.";
 
-    const formatTime = (seconds: number) => {
-      const mins = Math.floor(seconds / 60);
-      const secs = seconds % 60;
-      return `${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
-    };
+  const micOn = localParticipant.isMicrophoneEnabled;
 
-    const isOperatorPresent = participants.some((p) => 
-      p.identity.startsWith("Operator-")
-    );
-    //TO BE CHANGED FOR NOW
-    // Track if an operator was connected, and automatically hang up if they leave
-    useEffect(() => {
-      if (isOperatorPresent) {
-        setHadOperator(true);
-      } else if (hadOperator && !isOperatorPresent) {
-        // Operator was here but has now disconnected/terminated the feed
-        if (room) {
-          room.disconnect();
-        }
-        router.push("/pwa/resident/dashboard"); // Redirect back to a safe home or landing state
-      }
-    }, [isOperatorPresent, hadOperator, room, router]);
-
-    const toggleMute = async () => {
-      if (localParticipant) {
-        const enabled = localParticipant.isMicrophoneEnabled;
-        await localParticipant.setMicrophoneEnabled(!enabled);
-        setIsMuted(!enabled);
-      }
-    };
-
-    const handleDisconnect = () => {
-      if (room) {
-        room.disconnect();
-      }
-      router.push("/pwa/resident/dashboard"); 
-    };
-
-    return (
-      <div className={`${styles.frame} flex flex-col h-full justify-between pb-12 pt-4 px-6 max-w-md mx-auto relative`}>
-        {/* Top Navigation Row */}
-        <header className={`${styles.header} flex justify-between items-center w-full text-zinc-400`}>
-          <button className="p-2 hover:bg-zinc-900 rounded-full transition">
-            <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5" />
+  return (
+    <div className="flex min-h-full flex-col items-center px-6 py-10 text-center">
+      <div className="flex flex-1 flex-col items-center justify-center">
+        <div className="relative mb-8 flex items-center justify-center">
+          {active && (
+            <div className="absolute inset-0 bg-emerald-500/10 rounded-full w-40 h-40 animate-ping duration-1000" />
+          )}
+          <div
+            className={`${styles.callDisc} w-36 h-36 rounded-full border flex items-center justify-center transition-colors duration-500 ${
+              active ? styles.connected : styles.waiting
+            }`}
+          >
+            <svg
+              width="64"
+              height="64"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              className={active ? "text-emerald-400" : "text-amber-400 animate-pulse"}
+            >
+              <path d="M3 14c0-4.97 4.03-9 9-9s9 4.03 9 9" strokeLinecap="round" strokeLinejoin="round" />
+              <rect x="2" y="13" width="4" height="6" rx="1" fill="currentColor" />
+              <rect x="18" y="13" width="4" height="6" rx="1" fill="currentColor" />
             </svg>
-          </button>
-          <button className="p-2 hover:bg-zinc-900 rounded-full transition">
-            <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 6a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0ZM4.501 20.118a7.5 7.5 0 0 1 14.998 0A17.933 17.933 0 0 1 12 21.75c-2.676 0-5.216-.584-7.499-1.632Z" />
-            </svg>
-          </button>
-        </header>
-
-        {/* Primary Calling State Viewport */}
-        <div className="flex flex-col items-center text-center justify-center flex-1 my-auto">
-          <div className="relative mb-8 flex items-center justify-center">
-            {isOperatorPresent && (
-              <div className="absolute inset-0 bg-emerald-500/10 rounded-full w-40 h-40 animate-ping duration-1000" />
-            )}
-            <div className={`${styles.callDisc} w-36 h-36 rounded-full border flex items-center justify-center transition-colors duration-500 ${isOperatorPresent ? styles.connected : styles.waiting}`}>
-              <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className={isOperatorPresent ? "text-emerald-400" : "text-amber-400 animate-pulse"}>
-                <path d="M3 14c0-4.97 4.03-9 9-9s9 4.03 9 9" strokeLinecap="round" strokeLinejoin="round"/>
-                <rect x="2" y="13" width="4" height="6" rx="1" fill="currentColor"/>
-                <rect x="18" y="13" width="4" height="6" rx="1" fill="currentColor"/>
-              </svg>
-            </div>
-          </div>
-
-          <h1 className={`${styles.title} text-2xl font-bold tracking-tight transition-all duration-300`}>
-            {isOperatorPresent ? "Connected to Operator" : "Emergency Dispatched"}
-          </h1>
-          
-          <p className={`${styles.lineId} text-sm font-mono mt-1 uppercase tracking-widest`}>
-            Line ID: {roomId}
-          </p>
-
-          <p className={`${styles.description} text-sm max-w-xs mt-4 min-h-[40px] leading-relaxed`}>
-            {isOperatorPresent 
-              ? "An operator is online. Please speak clearly into your device." 
-              : "Line open. Waiting for an operator. Do not hang up."}
-          </p>
-
-          <div className={`${styles.timer} mt-6 text-xl font-semibold font-mono tracking-wider`}>
-            {formatTime(time)}
           </div>
         </div>
 
-        // Krisp Noise Filter Status Indicator 
-        <div className="mt-3 flex items-center justify-center gap-1.5 px-3 py-1 rounded-full border text-xs font-medium tracking-wide transition-all">
+        <h1 className={`${styles.title} text-2xl font-bold tracking-tight transition-all duration-300`}>
+          {headline}
+        </h1>
+
+        <p className={`${styles.lineId} text-sm font-mono mt-1 uppercase tracking-widest`}>
+          Line ID: {roomId}
+        </p>
+
+        <p className={`${styles.description} text-sm max-w-xs mt-4 min-h-[40px] leading-relaxed`}>
+          {description}
+        </p>
+
+        <div className={`${styles.timer} mt-6 text-xl font-semibold font-mono tracking-wider`}>
+          {formatTime(time)}
+        </div>
+
+        {/* Krisp status */}
+        <div className="mt-6 flex items-center justify-center gap-1.5 px-3 py-1 rounded-full border text-xs font-medium tracking-wide transition-all">
           {isNoiseFilterEnabled ? (
             <>
               <span className="w-1.5 h-1.5 bg-emerald-400 rounded-full animate-pulse" />
@@ -260,38 +206,30 @@
             </>
           )}
         </div>
-
-
-        {/* Control Actions Row */}
-        <div className="flex items-center justify-center gap-10 w-full mt-auto">
-          <button 
-            onClick={toggleMute}
-            className={`${styles.controlButton} w-16 h-16 rounded-full flex items-center justify-center border transition-all ${
-              isMuted 
-                ? "bg-zinc-800 border-zinc-700 text-zinc-400" 
-                : "bg-emerald-500/10 border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20"
-            }`}
-          >
-            {isMuted ? (
-              <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M11.412 11.412A3 3 0 0 0 15 12V6.75a3 3 0 0 0-3-3M12 18.75a6 6 0 0 0 5.918-5m-1.785-3.375A5.967 5.967 0 0 1 12 11.25H9.75M12 18.75v3.75m-3.75 0h7.5M12 15.75a3 3 0 0 1-3-3V9m15 12L3 3" />
-              </svg>
-            ) : (
-              <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M12 18.75a6 6 0 0 0 6-6v-1.5m-6 7.5a6 6 0 0 1-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 0 0 3-3v-6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Z" />
-              </svg>
-            )}
-          </button>
-
-          <button 
-            onClick={handleDisconnect}
-            className={`${styles.disconnect} w-16 h-16 rounded-full border text-white flex items-center justify-center hover:bg-rose-500 transition-all shadow-lg shadow-rose-950/40 hover:scale-105 active:scale-95`}
-          >
-            <svg className="w-6 h-6 rotate-[135deg]" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 21.5a18.25 18.25 0 0018.25-18.25V3.75A1.5 1.5 0 0019 2.25h-2.25a1.5 1.5 0 00-1.42 1.06l-1.03 3.09a1.5 1.5 0 00.38 1.56l1.55 1.55a15.6 15.6 0 01-5.15 5.15l-1.55-1.55a1.5 1.5 0 00-1.56-.38L4.31 14.16a1.5 1.5 0 00-1.06 1.42V19A1.5 1.5 0 004.75 21.5h-.5Z" />
-            </svg>
-          </button>
-        </div>
       </div>
-    );
-  }
+
+      {/* Controls */}
+      <div className="mt-10 flex items-center justify-center gap-10 w-full">
+        <button
+          onClick={() => localParticipant.setMicrophoneEnabled(!micOn)}
+          aria-pressed={!micOn}
+          className={`${styles.controlButton} w-16 h-16 rounded-full flex items-center justify-center border text-xs font-bold transition-all ${
+            micOn
+              ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20"
+              : "bg-zinc-800 border-zinc-700 text-zinc-400"
+          }`}
+        >
+          {micOn ? "Mute" : "Unmute"}
+        </button>
+
+        {/* The shell sees the disconnect and shows the "left the call" view. No redirect. */}
+        <button
+          onClick={() => room.disconnect()}
+          className={`${styles.disconnect} w-16 h-16 rounded-full border text-white flex items-center justify-center text-xs font-bold hover:bg-rose-500 transition-all shadow-lg shadow-rose-950/40 hover:scale-105 active:scale-95`}
+        >
+          End
+        </button>
+      </div>
+    </div>
+  );
+}
