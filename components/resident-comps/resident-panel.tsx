@@ -424,29 +424,35 @@ export function ResidentPanels({ panel, fullScreen = false }: ResidentPanelsProp
         )}
 
         {panel === "announcements" && (
-          <div className="space-y-3">
-            {announcements.length === 0 ? (
-              [
-                ["Community Road Closure", "A portion of Regalado Avenue will be closed for maintenance from 8:00 AM to 5:00 PM.", "Today"],
-                ["Barangay Health Schedule", "Free blood pressure checkups are available at the community center.", "Yesterday"],
-              ].map(([titleText, detail, date]) => (
-                <article key={titleText} className="rounded-2xl border border-zinc-200 p-4 shadow-sm">
-                  <p className="font-bold text-zinc-900">{titleText}</p>
-                  <p className="mt-2 text-sm leading-relaxed text-zinc-600">{detail}</p>
-                  <p className="mt-3 text-xs text-zinc-400">{date}</p>
-                </article>
-              ))
-            ) : (
-              announcements.map((item) => (
-                <article key={item.id} className="rounded-2xl border border-zinc-200 p-4 shadow-sm">
-                  <p className="font-bold text-zinc-900">{item.title}</p>
-                  <p className="mt-2 text-sm leading-relaxed text-zinc-600">{item.description}</p>
-                  <p className="mt-3 text-xs text-zinc-400">{new Date(item.scheduled_at).toLocaleString()}</p>
-                </article>
-              ))
-            )}
-          </div>
+      <div
+        className={
+          fullScreen
+            ? "mx-auto h-dvh w-full max-w-105 overflow-y-auto overscroll-contain px-6 py-5 pb-10"
+      : "max-h-[82dvh] w-full max-w-105 overflow-y-auto rounded-t-[28px] bg-white p-5 pb-8 shadow-[0_-12px_40px_rgba(0,0,0,0.18)]"
+        }
+      >
+        {announcements.length === 0 ? (
+          [
+            ["Community Road Closure", "A portion of Regalado Avenue will be closed for maintenance from 8:00 AM to 5:00 PM.", "Today"],
+            ["Barangay Health Schedule", "Free blood pressure checkups are available at the community center.", "Yesterday"],
+          ].map(([titleText, detail, date]) => (
+            <article key={titleText} className="rounded-2xl border border-zinc-200 p-4 shadow-sm">
+              <p className="font-bold text-zinc-900">{titleText}</p>
+              <p className="mt-2 text-sm leading-relaxed text-zinc-600">{detail}</p>
+              <p className="mt-3 text-xs text-zinc-400">{date}</p>
+            </article>
+          ))
+        ) : (
+          announcements.map((item) => (
+            <article key={item.id} className="rounded-2xl border border-zinc-200 p-4 shadow-sm">
+              <p className="font-bold text-zinc-900">{item.title}</p>
+              <p className="mt-2 text-sm leading-relaxed text-zinc-600">{item.description}</p>
+              <p className="mt-3 text-xs text-zinc-400">{new Date(item.scheduled_at).toLocaleString()}</p>
+            </article>
+          ))
         )}
+      </div>
+    )}
       </section>
     </main>
   );
