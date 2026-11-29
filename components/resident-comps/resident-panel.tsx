@@ -3,12 +3,36 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { getAnnouncementsAction, type AnnouncementRow } from "@/app/actions/announcement-actions";
 import BlotterReportingForm from "@/components/resident-comps/blotter";
+import {
+  getResidentEmergencyHistoryAction,
+  type EmergencyHistoryItem,
+} from "@/app/actions/history-actions";
+
 export type ResidentPanel = "account" | "history" | "announcements" | "blotter";
 
 interface ResidentPanelsProps {
   panel: ResidentPanel;
   fullScreen?: boolean;
 }
+
+const DUMMY_EMERGENCY_HISTORY: EmergencyHistoryItem[] = Array.from(
+  { length: 12 },
+  (_, index) => ({
+    id: `EMG-2026-${String(1042 - index).padStart(4, "0")}`,
+    category:
+      index % 3 === 0
+        ? "Medical Emergency"
+        : index % 3 === 1
+          ? "Fire / Smoke Incident"
+          : "Barangay Disturbance",
+    detail:
+      index % 2 === 0
+        ? "Responded by Barangay Tanod and BDRRMO team. Patient assisted and situation cleared."
+        : "Reported near Block 4 Lot 12. Area inspected and resolved with no further hazards.",
+    status: "Resolved",
+    date: `Nov ${28 - (index % 20)}, 2026 · 0${(index % 8) + 1}:15 PM`,
+  })
+);
 
 type PermState = "granted" | "denied" | "prompt" | "unsupported";
 type PermissionKey = "notifications" | "location" | "microphone";
@@ -137,7 +161,12 @@ const SettingRow = ({
 
 export function ResidentPanels({ panel, fullScreen = false }: ResidentPanelsProps) {
   const [announcements, setAnnouncements] = useState<AnnouncementRow[]>([]);
+  const [emergencyHistory, setEmergencyHistory] = useState<EmergencyHistoryItem[]>([]);
+  const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+
   const [swVersion, setSwVersion] = useState<string>("");
+
+  
 
   const [notifPerm, setNotifPerm] = useState<PermState>("prompt");
   const [locPerm, setLocPerm] = useState<PermState>("prompt");
@@ -157,6 +186,26 @@ export function ResidentPanels({ panel, fullScreen = false }: ResidentPanelsProp
     if (panel !== "announcements") return;
     getAnnouncementsAction().then(setAnnouncements);
   }, [panel]);
+
+  //History 
+  useEffect(() => {
+  if (panel !== "history") return;
+
+  let cancelled = false;
+  setIsLoadingHistory(true);
+
+  getResidentEmergencyHistoryAction()
+    .then((rows) => {
+      if (!cancelled) setEmergencyHistory(rows);
+    })
+    .finally(() => {
+      if (!cancelled) setIsLoadingHistory(false);
+    });
+
+  return () => {
+    cancelled = true;
+  };
+}, [panel]);
 
   // Service worker version
   useEffect(() => {
@@ -403,25 +452,58 @@ export function ResidentPanels({ panel, fullScreen = false }: ResidentPanelsProp
           </div>
         )}
 
-        {panel === "history" && (
-          <div className="space-y-3">
-            {emergencyHistory.map((item) => (
-              <article key={item.id} className="rounded-2xl border border-zinc-200 p-4 shadow-sm">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <p className="font-bold text-zinc-900">{item.category}</p>
-                    <p className="mt-1 text-sm text-zinc-500">{item.detail}</p>
-                  </div>
-                  <Badge tone={item.status === "Resolved" ? "ok" : "warn"}>{item.status}</Badge>
-                </div>
-                <div className="mt-3 flex items-center justify-between text-xs text-zinc-400">
-                  <span>{item.id}</span>
-                  <span>{item.date}</span>
-                </div>
-              </article>
-            ))}
+       {panel === "history" && (
+  <div className="max-h-[calc(100dvh-14rem)] space-y-3 overflow-y-auto overscroll-contain pr-1 pb-24">
+    {isLoadingHistory ? (
+      <p className="py-6 text-center text-sm text-zinc-400">
+        Loading resolved emergencies...
+      </p>
+    ) : emergencyHistory.length === 0 ? (
+      DUMMY_EMERGENCY_HISTORY.map((item) => (
+        <article
+          key={item.id}
+          className="rounded-2xl border border-zinc-200 p-4 shadow-sm"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="font-bold text-zinc-900">{item.category}</p>
+              <p className="mt-1 text-sm text-zinc-500">{item.detail}</p>
+            </div>
+            <Badge tone={item.status === "Resolved" ? "ok" : "warn"}>
+              {item.status}
+            </Badge>
           </div>
-        )}
+          <div className="mt-3 flex items-center justify-between text-xs text-zinc-400">
+            <span>{item.id}</span>
+            <span>{item.date}</span>
+          </div>
+        </article>
+      ))
+    ) : (
+      emergencyHistory.map((item) => (
+        <article
+          key={item.id}
+          className="rounded-2xl border border-zinc-200 p-4 shadow-sm"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="font-bold text-zinc-900">{item.category}</p>
+              <p className="mt-1 text-sm text-zinc-500">{item.detail}</p>
+            </div>
+            <Badge tone={item.status === "Resolved" ? "ok" : "warn"}>
+              {item.status}
+            </Badge>
+          </div>
+          <div className="mt-3 flex items-center justify-between text-xs text-zinc-400">
+            <span>{item.id}</span>
+            <span>{item.date}</span>
+          </div>
+        </article>
+      ))
+    )}
+  </div>
+)}
+
 
         {panel === "announcements" && (
       <div
