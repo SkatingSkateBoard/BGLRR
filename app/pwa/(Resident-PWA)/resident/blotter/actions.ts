@@ -14,17 +14,24 @@ const BLOTTER_TYPES = [
   "Other",
 ];
 
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
 export type SubmitBlotterInput = {
   concernType: string;
   concern: string;
   location: string;
   requestedHelp: string;
-  appointmentDate: string; // YYYY-MM-DD
+  requestedDate: string; // YYYY-MM-DD, the day the resident wants to visit
 };
 
 export type SubmitBlotterResult =
   | { ok: true; id: number }
   | { ok: false; error: string };
+
+// Today's date in Manila, as YYYY-MM-DD.
+function manilaToday(): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila" }).format(new Date());
+}
 
 export async function submitBlotterReport(
   input: SubmitBlotterInput,
@@ -34,35 +41,45 @@ export async function submitBlotterReport(
     return { ok: false, error: "Please log in again." };
   }
 
-  // Validate on the server. Never trust the client alone.
   if (!BLOTTER_TYPES.includes(input.concernType)) {
     return { ok: false, error: "Please select a valid blotter type." };
   }
   if (!input.concern || !input.requestedHelp) {
     return { ok: false, error: "Please fill in all required fields." };
   }
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.appointmentDate)) {
-    return { ok: false, error: "Please select an appointment day." };
+  if (!DATE_RE.test(input.requestedDate)) {
+    return { ok: false, error: "Please select a visit date." };
   }
-
-  // "Today" in Manila time, not the server's timezone.
-  const today = new Date().toLocaleDateString("en-CA", {
-    timeZone: "Asia/Manila",
-  });
-  if (input.appointmentDate < today) {
-    return { ok: false, error: "Please select an available appointment day." };
+  if (input.requestedDate < manilaToday()) {
+    return { ok: false, error: "Please select an available visit date." };
   }
 
   const supabase = await createClient();
+
+  const { data: blocked, error: blockedError } = await supabase
+    .from("blotter_dates_unavailable")
+    .select("date")
+    .eq("date", input.requestedDate)
+    .maybeSingle();
+
+  if (blockedError) {
+    console.error("Blocked date check failed:", blockedError.message);
+    return { ok: false, error: "Could not check availability. Please try again." };
+  }
+  if (blocked) {
+    return { ok: false, error: "That date is not available. Please pick another day." };
+  }
+
   const { data, error } = await supabase
     .from("tbl_appointment_blotter")
     .insert({
       resident_id: residentId,
-      type: input.concernType,
+      blotter_type: input.concernType,
       description: input.concern,
       location: input.location || null,
       requested_help: input.requestedHelp,
-      appointment_date: input.appointmentDate,
+      appointment_date: input.requestedDate, // requested day until the operator schedules
+      appointment_time: null,                // set by the operator
       blotter_status: "pending",
     })
     .select("id")
@@ -70,12 +87,9 @@ export async function submitBlotterReport(
 
   if (error || !data) {
     console.error("Blotter insert failed:", error);
-    return {
-      ok: false,
-      error: "The report could not be submitted. Please try again.",
-    };
+    return { ok: false, error: "The report could not be submitted. Please try again." };
   }
 
-  revalidatePath("/resident/dashboard");
+  revalidatePath("/pwa/resident/dashboard");
   return { ok: true, id: data.id };
 }

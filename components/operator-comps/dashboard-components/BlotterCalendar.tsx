@@ -9,8 +9,16 @@ import {
   ChevronRight,
   RotateCw,
 } from "lucide-react";
-import { getBlotterCalendarAction } from "@/app/actions/blotter-actions";
-import type { BlotterRow, BlotterStatus } from "@/app/actions/blotter-actions";
+import {
+  getBlotterCalendarAction,
+  type BlotterRow,
+  type BlotterStatus,
+} from "@/app/actions/blotter-actions";
+import {
+  getBlockedDatesAction,
+  setBlockedDateAction,
+} from "@/app/actions/blotter-dates-actions";
+import { DATE_RE } from "@/app/actions/blotter-constants";
 
 const MANILA_TZ = "Asia/Manila";
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -18,28 +26,6 @@ const MAX_CHIPS_PER_CELL = 2;
 
 type YearMonth = { year: number; month: number }; // month is 1-12
 type CalendarStatus = Extract<BlotterStatus, "scheduled" | "completed">;
-
-const dayKeyFormatter = new Intl.DateTimeFormat("en-CA", {
-  timeZone: MANILA_TZ,
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-});
-
-const timeFormatter = new Intl.DateTimeFormat("en-US", {
-  timeZone: MANILA_TZ,
-  hour: "numeric",
-  minute: "2-digit",
-  hour12: true,
-});
-
-const longDateFormatter = new Intl.DateTimeFormat("en-US", {
-  timeZone: MANILA_TZ,
-  weekday: "long",
-  month: "long",
-  day: "numeric",
-  year: "numeric",
-});
 
 const statusStyle: Record<
   CalendarStatus,
@@ -60,10 +46,14 @@ const statusStyle: Record<
 };
 
 const pad = (n: number) => String(n).padStart(2, "0");
-const dayKeyOf = (iso: string) => dayKeyFormatter.format(new Date(iso));
 
-function currentManilaYearMonth(): YearMonth {
-  const [year, month] = dayKeyFormatter.format(new Date()).split("-").map(Number);
+/** Today's date in Manila, as YYYY-MM-DD. */
+function manilaToday(): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: MANILA_TZ }).format(new Date());
+}
+
+function currentYearMonth(): YearMonth {
+  const [year, month] = manilaToday().split("-").map(Number);
   return { year, month };
 }
 
@@ -75,7 +65,7 @@ function daysInMonth({ year, month }: YearMonth): number {
   return new Date(Date.UTC(year, month, 0)).getUTCDate();
 }
 
-/** Weekday (0 = Sunday) of the 1st, computed in UTC so the viewer's timezone doesn't matter. */
+/** Weekday (0 = Sunday) of the 1st. UTC avoids local-timezone shifts. */
 function leadingBlanks({ year, month }: YearMonth): number {
   return new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
 }
@@ -85,9 +75,9 @@ function shiftMonth(ym: YearMonth, delta: number): YearMonth {
   return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1 };
 }
 
-/** Start of a Manila calendar day, as an ISO string. */
-function manilaMidnightISO(key: string): string {
-  return new Date(`${key}T00:00:00+08:00`).toISOString();
+/** [from, to) for the visible month, as YYYY-MM-DD. */
+function monthRange(ym: YearMonth) {
+  return { from: dayKey(ym, 1), to: dayKey(shiftMonth(ym, 1), 1) };
 }
 
 function monthLabel({ year, month }: YearMonth): string {
@@ -99,7 +89,23 @@ function monthLabel({ year, month }: YearMonth): string {
 }
 
 function longDateLabel(key: string): string {
-  return longDateFormatter.format(new Date(`${key}T12:00:00+08:00`));
+  const [y, m, d] = key.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-US", {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+/** "08:30" -> "8:30 AM". */
+function formatTime(hhmm: string | null): string {
+  if (!hhmm) return "";
+  const [hour, minute] = hhmm.split(":").map(Number);
+  const period = hour >= 12 ? "PM" : "AM";
+  const displayHour = hour % 12 === 0 ? 12 : hour % 12;
+  return `${displayHour}:${pad(minute)} ${period}`;
 }
 
 function residentName(item: BlotterRow): string {
@@ -108,42 +114,54 @@ function residentName(item: BlotterRow): string {
     : `Resident ID: ${item.resident_id}`;
 }
 
-function itemTime(item: BlotterRow): string {
-  return item.appointment_date ? timeFormatter.format(new Date(item.appointment_date)) : "";
-}
-
 function statusOf(item: BlotterRow): CalendarStatus {
   return item.blotter_status === "completed" ? "completed" : "scheduled";
 }
 
+/** Sort key for an appointment: date, then time. */
+function sortKey(item: BlotterRow): string {
+  return `${item.appointment_date ?? ""} ${item.appointment_time ?? ""}`;
+}
+
 export function BlotterCalendar() {
-  const [ym, setYm] = React.useState<YearMonth>(currentManilaYearMonth);
+  const [ym, setYm] = React.useState<YearMonth>(currentYearMonth);
   const [items, setItems] = React.useState<BlotterRow[]>([]);
+  const [blocked, setBlocked] = React.useState<Set<string>>(new Set());
   const [isLoading, setIsLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
   const [selectedDay, setSelectedDay] = React.useState<string | null>(null);
+  const [togglingDay, setTogglingDay] = React.useState<string | null>(null);
   const [reloadKey, setReloadKey] = React.useState(0);
 
-  const todayKey = React.useMemo(() => dayKeyFormatter.format(new Date()), []);
+  const today = React.useMemo(() => manilaToday(), []);
 
+  // Load appointments and blocked dates for the visible month together.
   React.useEffect(() => {
     let cancelled = false;
-    const next = shiftMonth(ym, 1);
+    const { from, to } = monthRange(ym);
 
     setIsLoading(true);
     setError(null);
 
-    getBlotterCalendarAction({
-      from: manilaMidnightISO(dayKey(ym, 1)),
-      to: manilaMidnightISO(dayKey(next, 1)),
-    })
-      .then((res) => {
+    Promise.all([
+      getBlotterCalendarAction({ from, to }),
+      getBlockedDatesAction({ from, to }),
+    ])
+      .then(([calendarRes, blockedRes]) => {
         if (cancelled) return;
-        if (res.success) {
-          setItems(res.data);
-        } else {
+
+        if (!calendarRes.success) {
           setItems([]);
-          setError(res.error);
+          setError(calendarRes.error);
+          return;
+        }
+        setItems(calendarRes.data);
+
+        if (blockedRes.success) {
+          setBlocked(new Set(blockedRes.data));
+        } else {
+          setBlocked(new Set());
+          setError(blockedRes.error);
         }
       })
       .catch(() => {
@@ -165,30 +183,24 @@ export function BlotterCalendar() {
     const map = new Map<string, BlotterRow[]>();
     for (const item of items) {
       if (!item.appointment_date) continue;
-      const key = dayKeyOf(item.appointment_date);
-      const list = map.get(key) ?? [];
+      const list = map.get(item.appointment_date) ?? [];
       list.push(item);
-      map.set(key, list);
+      map.set(item.appointment_date, list);
     }
     for (const list of map.values()) {
-      list.sort(
-        (a, b) =>
-          new Date(a.appointment_date!).getTime() - new Date(b.appointment_date!).getTime()
-      );
+      list.sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
     }
     return map;
   }, [items]);
 
-  /** Upcoming appointments in the visible month, used when no day is selected. */
-  const upcoming = React.useMemo(() => {
-    const now = Date.now();
-    return items
-      .filter((i) => i.appointment_date && new Date(i.appointment_date).getTime() >= now)
-      .sort(
-        (a, b) =>
-          new Date(a.appointment_date!).getTime() - new Date(b.appointment_date!).getTime()
-      );
-  }, [items]);
+  /** Upcoming appointments in the visible month, shown when no day is selected. */
+  const upcoming = React.useMemo(
+    () =>
+      items
+        .filter((i) => i.appointment_date && i.appointment_date >= today)
+        .sort((a, b) => sortKey(a).localeCompare(sortKey(b))),
+    [items, today],
+  );
 
   const cells = React.useMemo(() => {
     const result: (string | null)[] = [];
@@ -198,6 +210,8 @@ export function BlotterCalendar() {
     return result;
   }, [ym]);
 
+  const weekCount = cells.length / 7;
+
   const changeMonth = (delta: number) => {
     setSelectedDay(null);
     setYm((current) => shiftMonth(current, delta));
@@ -205,15 +219,56 @@ export function BlotterCalendar() {
 
   const goToToday = () => {
     setSelectedDay(null);
-    setYm(currentManilaYearMonth());
+    setYm(currentYearMonth());
   };
 
-  const toggleDay = (key: string) =>
+  const toggleDaySelection = (key: string) =>
     setSelectedDay((current) => (current === key ? null : key));
+
+  /** Adds or removes a date from the local blocked set. Used for optimistic updates and rollback. */
+  const applyBlocked = (key: string, isBlocked: boolean) =>
+    setBlocked((prev) => {
+      const next = new Set(prev);
+      if (isBlocked) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+
+  const handleToggleBlock = async (key: string, nextBlocked: boolean) => {
+    if (!DATE_RE.test(key) || key < today || togglingDay) return;
+
+    const dayAppointments = byDay.get(key) ?? [];
+    if (
+      nextBlocked &&
+      dayAppointments.length > 0 &&
+      !confirm(
+        `${dayAppointments.length} appointment${dayAppointments.length === 1 ? " is" : "s are"} already scheduled on this day. Blocking it will not cancel ${dayAppointments.length === 1 ? "it" : "them"}. Block anyway?`,
+      )
+    ) {
+      return;
+    }
+
+    setTogglingDay(key);
+    applyBlocked(key, nextBlocked); // optimistic
+
+    try {
+      const res = await setBlockedDateAction({ date: key, blocked: nextBlocked });
+      if (!res.success) {
+        applyBlocked(key, !nextBlocked); // roll back
+        alert(res.error);
+      }
+    } catch {
+      applyBlocked(key, !nextBlocked);
+      alert("Could not update this date. Please try again.");
+    } finally {
+      setTogglingDay(null);
+    }
+  };
 
   const selectedItems = selectedDay ? byDay.get(selectedDay) ?? [] : [];
   const agendaItems = selectedDay ? selectedItems : upcoming;
-  const weekCount = cells.length / 7;
+  const selectedIsPast = selectedDay ? selectedDay < today : false;
+  const selectedIsBlocked = selectedDay ? blocked.has(selectedDay) : false;
 
   return (
     <div className="flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden rounded-2xl border border-gray-200/80 bg-white shadow-sm lg:flex-row">
@@ -253,14 +308,20 @@ export function BlotterCalendar() {
             </h3>
           </div>
 
-          <div className="flex items-center gap-4 text-xs font-medium text-gray-500">
+          <div className="flex flex-wrap items-center gap-4 text-xs font-medium text-gray-500">
             {isLoading && <span className="animate-pulse text-gray-400">Loading…</span>}
-            {(Object.keys(statusStyle) as CalendarStatus[]).map((status) => (
-              <span key={status} className="flex items-center gap-1.5">
-                <span className={`h-2 w-2 rounded-full ${statusStyle[status].dot}`} />
-                {statusStyle[status].label}
-              </span>
-            ))}
+            <span className="flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-blue-500" />
+              Scheduled
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-emerald-500" />
+              Completed
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-gray-400" />
+              Blocked
+            </span>
           </div>
         </div>
 
@@ -277,7 +338,7 @@ export function BlotterCalendar() {
           </div>
         )}
 
-        {/* WEEKDAYS — fixed height */}
+        {/* WEEKDAYS */}
         <div className="grid shrink-0 grid-cols-7 border-b border-gray-200/80">
           {WEEKDAYS.map((day) => (
             <div key={day} className="px-2 py-2 text-center text-xs font-semibold text-gray-500">
@@ -286,7 +347,7 @@ export function BlotterCalendar() {
           ))}
         </div>
 
-        {/* GRID — fills remaining height, rows split evenly */}
+        {/* GRID */}
         <div
           aria-busy={isLoading}
           style={{ gridTemplateRows: `repeat(${weekCount}, minmax(0, 1fr))` }}
@@ -308,9 +369,17 @@ export function BlotterCalendar() {
 
             const dayNumber = Number(key.slice(-2));
             const dayItems = byDay.get(key) ?? [];
-            const isToday = key === todayKey;
+            const isToday = key === today;
             const isSelected = key === selectedDay;
+            const isPast = key < today;
+            const isBlocked = blocked.has(key);
             const overflow = dayItems.length - MAX_CHIPS_PER_CELL;
+
+            const background = isBlocked
+              ? "bg-[repeating-linear-gradient(45deg,#f3f4f6_0,#f3f4f6_6px,#ffffff_6px,#ffffff_12px)]"
+              : isSelected
+                ? "bg-indigo-50/70"
+                : "bg-white hover:bg-gray-50/70";
 
             return (
               <div
@@ -320,29 +389,36 @@ export function BlotterCalendar() {
                 aria-pressed={isSelected}
                 aria-label={`${longDateLabel(key)}, ${dayItems.length} appointment${
                   dayItems.length === 1 ? "" : "s"
-                }`}
-                onClick={() => toggleDay(key)}
+                }${isBlocked ? ", blocked" : ""}`}
+                onClick={() => toggleDaySelection(key)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
-                    toggleDay(key);
+                    toggleDaySelection(key);
                   }
                 }}
-                className={`group flex min-h-[88px] min-w-0 cursor-pointer flex-col gap-1 overflow-hidden p-2 transition-colors focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[rgb(35,35,184)] ${borderClasses} ${
-                  isSelected ? "bg-indigo-50/70" : "bg-white hover:bg-gray-50/70"
+                className={`group flex min-h-[88px] min-w-0 cursor-pointer flex-col gap-1 overflow-hidden p-2 transition-colors focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[rgb(35,35,184)] ${borderClasses} ${background} ${
+                  isPast ? "opacity-60" : ""
                 }`}
               >
-                <span
-                  className={`inline-flex h-6 min-w-6 items-center justify-center self-start rounded-full px-1.5 text-xs font-semibold ${
-                    isToday
-                      ? "bg-[rgb(35,35,184)] text-white"
-                      : isSelected
-                      ? "text-[rgb(35,35,184)]"
-                      : "text-gray-700"
-                  }`}
-                >
-                  {dayNumber}
-                </span>
+                <div className="flex items-center justify-between">
+                  <span
+                    className={`inline-flex h-6 min-w-6 items-center justify-center rounded-full px-1.5 text-xs font-semibold ${
+                      isToday
+                        ? "bg-[rgb(35,35,184)] text-white"
+                        : isSelected
+                          ? "text-[rgb(35,35,184)]"
+                          : "text-gray-700"
+                    }`}
+                  >
+                    {dayNumber}
+                  </span>
+                  {isBlocked && (
+                    <span className="rounded bg-white/80 px-1 text-[10px] font-semibold uppercase tracking-wide text-gray-500">
+                      Blocked
+                    </span>
+                  )}
+                </div>
 
                 {dayItems.slice(0, MAX_CHIPS_PER_CELL).map((item) => {
                   const s = statusStyle[statusOf(item)];
@@ -353,7 +429,7 @@ export function BlotterCalendar() {
                     >
                       <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${s.dot}`} />
                       <span className="truncate">
-                        <span className="font-semibold">{itemTime(item)}</span>
+                        <span className="font-semibold">{formatTime(item.appointment_time)}</span>
                         <span className="opacity-80"> {residentName(item)}</span>
                       </span>
                     </span>
@@ -398,6 +474,43 @@ export function BlotterCalendar() {
           </div>
         </div>
 
+        {/* AVAILABILITY TOGGLE (selected day only) */}
+        {selectedDay && (
+          <div className="border-b border-gray-200/80 px-5 py-4">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-gray-900">
+                  {selectedIsBlocked ? "Day is blocked" : "Open for visits"}
+                </p>
+                <p className="text-xs text-gray-500">
+                  {selectedIsPast
+                    ? "Past dates can't be changed."
+                    : selectedIsBlocked
+                      ? "Residents can't request this date."
+                      : "Residents can request this date."}
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={selectedIsBlocked}
+                aria-label={`Block ${longDateLabel(selectedDay)}`}
+                disabled={selectedIsPast || togglingDay === selectedDay}
+                onClick={() => handleToggleBlock(selectedDay, !selectedIsBlocked)}
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(35,35,184)] disabled:cursor-not-allowed disabled:opacity-50 ${
+                  selectedIsBlocked ? "bg-gray-500" : "bg-emerald-500"
+                }`}
+              >
+                <span
+                  className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                    selectedIsBlocked ? "translate-x-5" : "translate-x-0.5"
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="flex-1 overflow-y-auto p-4">
           {agendaItems.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-2 py-12 text-center">
@@ -405,7 +518,7 @@ export function BlotterCalendar() {
                 <CalendarDays size={18} className="text-gray-400" />
               </div>
               <p className="text-sm font-medium text-gray-700">
-                {selectedDay ? "Nothing scheduled" : "No upcoming appointments"}
+                {selectedDay ? "No appointments" : "No upcoming appointments"}
               </p>
               <p className="text-xs text-gray-400">
                 {selectedDay ? "Pick another day to see its appointments." : "Nothing left this month."}
@@ -423,16 +536,12 @@ export function BlotterCalendar() {
                   >
                     <div className="flex items-start justify-between gap-2">
                       <span className="text-xs font-semibold tabular-nums text-gray-700">
-                        {itemTime(item)}
+                        {formatTime(item.appointment_time)}
                       </span>
                       <span
                         className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${s.pill}`}
                       >
-                        {status === "completed" ? (
-                          <CheckCircle2 size={11} />
-                        ) : (
-                          <CalendarClock size={11} />
-                        )}
+                        {status === "completed" ? <CheckCircle2 size={11} /> : <CalendarClock size={11} />}
                         {s.label}
                       </span>
                     </div>
@@ -444,7 +553,7 @@ export function BlotterCalendar() {
                     </p>
                     {!selectedDay && item.appointment_date && (
                       <p className="mt-2 text-[11px] font-medium text-gray-400">
-                        {longDateLabel(dayKeyOf(item.appointment_date))}
+                        {longDateLabel(item.appointment_date)}
                       </p>
                     )}
                   </li>

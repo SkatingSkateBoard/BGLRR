@@ -19,13 +19,13 @@ import {
   completeBlotterAction,
 } from "@/app/actions/blotter-actions";
 import type { BlotterRow, BlotterStatus } from "@/app/actions/blotter-actions";
+import { SLOT_TIMES } from "@/app/actions/blotter-constants";
 import { BlotterCalendar } from "./BlotterCalendar";
 
 type ActiveTab = "all" | BlotterStatus;
 type ViewMode = "list" | "calendar";
 
 const MANILA_TZ = "Asia/Manila";
-const MANILA_OFFSET_MS = 8 * 60 * 60 * 1000;
 
 const statusStyles: Record<
   BlotterStatus,
@@ -69,14 +69,47 @@ const TABS: { id: ActiveTab; label: string; icon: React.ReactNode }[] = [
   { id: "completed", label: "Completed", icon: <CheckCircle2 size={14} /> },
 ];
 
-/** Converts an ISO string into the "YYYY-MM-DDTHH:mm" value a datetime-local input expects, in Manila time. */
-function toManilaInputFormat(isoString: string): string {
-  const date = new Date(isoString);
-  if (isNaN(date.getTime())) return "";
-  return new Date(date.getTime() + MANILA_OFFSET_MS).toISOString().slice(0, 16);
+/** Today's date and current minute of day, both in Manila time. */
+function manilaNow() {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: MANILA_TZ,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(new Date());
+
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "00";
+  return {
+    date: `${get("year")}-${get("month")}-${get("day")}`,
+    minutes: Number(get("hour")) * 60 + Number(get("minute")),
+  };
 }
 
-/** Formats an ISO timestamp as e.g. "Nov 25, 2026, 02:30 PM", always in Manila time. */
+/** "2026-12-01" -> "Dec 01, 2026". UTC is used because plain dates have no timezone. */
+function formatDay(ymd: string | null): string {
+  if (!ymd) return "—";
+  const [y, m, d] = ymd.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-US", {
+    month: "short",
+    day: "2-digit",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+/** "14:30" -> "2:30 PM". */
+function formatTime(hhmm: string | null): string {
+  if (!hhmm) return "";
+  const [hour, minute] = hhmm.split(":").map(Number);
+  const period = hour >= 12 ? "PM" : "AM";
+  const displayHour = hour % 12 === 0 ? 12 : hour % 12;
+  return `${displayHour}:${String(minute).padStart(2, "0")} ${period}`;
+}
+
+/** Full timestamp for created_at, shown in Manila time. */
 function formatManilaDateTime(isoString: string | null): string {
   if (!isoString) return "—";
   const date = new Date(isoString);
@@ -111,7 +144,8 @@ export function BlotterScreen() {
 
   // Scheduling state
   const [schedulingId, setSchedulingId] = React.useState<number | null>(null);
-  const [scheduledDateTime, setScheduledDateTime] = React.useState("");
+  const [scheduleDate, setScheduleDate] = React.useState("");
+  const [scheduleTime, setScheduleTime] = React.useState("");
   const [isScheduling, setIsScheduling] = React.useState(false);
 
   // Rejection state
@@ -149,37 +183,71 @@ export function BlotterScreen() {
       ? blotters.length
       : blotters.filter((b) => b.blotter_status === tabId).length;
 
-  /** Merges server data into the existing row so joined `resident` is preserved. */
+  /** Merges server data into the existing row so the joined `resident` is kept. */
   const mergeUpdatedRow = (updated: BlotterRow) =>
     setBlotters((prev) =>
       prev.map((item) => (item.id === updated.id ? { ...item, ...updated } : item))
     );
 
-  // ---- Scheduling ----
+  /**
+   * Time slots still open on the report's date.
+   * Hides slots taken by other scheduled appointments and, for today, slots already past.
+   * The report's own current slot stays available so it can be kept or moved.
+   * The server re-checks on submit, so this only keeps the dropdown clean.
+   */
+  const availableTimesFor = (date: string, excludeId: number): string[] => {
+    if (!date) return [];
+
+    const taken = new Set(
+      blotters
+        .filter(
+          (b) =>
+            b.id !== excludeId &&
+            (b.blotter_status === "scheduled" || b.blotter_status === "completed") &&
+            b.appointment_date === date &&
+            b.appointment_time
+        )
+        .map((b) => b.appointment_time as string)
+    );
+
+    const now = manilaNow();
+
+    return SLOT_TIMES.filter((slot) => {
+      if (taken.has(slot)) return false;
+      if (date === now.date) {
+        const [h, m] = slot.split(":").map(Number);
+        return h * 60 + m > now.minutes;
+      }
+      return true;
+    });
+  };
+
+  // ---- Scheduling (accept, or reschedule the time) ----
 
   const handleScheduleOpen = (blotter: BlotterRow) => {
     setRejectingId(null);
     setSchedulingId(blotter.id);
-    const source = blotter.appointment_date
-      ? blotter.appointment_date
-      : new Date(Date.now() + 30 * 60 * 1000).toISOString();
-    setScheduledDateTime(toManilaInputFormat(source));
+    // The date is never edited here. It comes from the stored report.
+    setScheduleDate(blotter.appointment_date ?? manilaNow().date);
+    setScheduleTime(blotter.appointment_time ?? "");
   };
 
   const handleScheduleClose = () => {
     setSchedulingId(null);
-    setScheduledDateTime("");
+    setScheduleDate("");
+    setScheduleTime("");
   };
 
   const handleScheduleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (schedulingId === null || !scheduledDateTime) return;
+    if (schedulingId === null || !scheduleDate || !scheduleTime) return;
 
     setIsScheduling(true);
     try {
       const res = await scheduleBlotterAction({
         id: schedulingId,
-        appointmentDate: scheduledDateTime,
+        appointmentDate: scheduleDate,
+        appointmentTime: scheduleTime,
       });
       if (!res.success) {
         alert(`Could not schedule appointment: ${res.error}`);
@@ -251,6 +319,31 @@ export function BlotterScreen() {
       setCompletingId(null);
     }
   };
+
+  /** What the Appointment column shows for each status. */
+  const renderAppointmentCell = (blotter: BlotterRow) => {
+    if (blotter.blotter_status === "pending") {
+      return (
+        <div>
+          <div className="text-gray-400 italic">Not scheduled</div>
+          <div className="text-[11px] text-gray-500">
+            Requested: {formatDay(blotter.appointment_date)}
+          </div>
+        </div>
+      );
+    }
+    if (blotter.blotter_status === "rejected") {
+      return <span className="text-gray-300">—</span>;
+    }
+    return (
+      <div>
+        <div>{formatDay(blotter.appointment_date)}</div>
+        <div className="text-[11px] text-gray-500">{formatTime(blotter.appointment_time)}</div>
+      </div>
+    );
+  };
+
+  const scheduleTimes = schedulingId !== null ? availableTimesFor(scheduleDate, schedulingId) : [];
 
   return (
     <div className="flex h-full min-h-0 w-full min-w-0 flex-col gap-5 p-6">
@@ -354,6 +447,7 @@ export function BlotterScreen() {
                 const isSchedulingThis = schedulingId === blotter.id;
                 const isRejectingThis = rejectingId === blotter.id;
                 const isCompletingThis = completingId === blotter.id;
+                const canSchedule = status === "pending" || status === "scheduled";
 
                 return (
                   <div
@@ -386,7 +480,7 @@ export function BlotterScreen() {
                       </div>
 
                       <div className="col-span-2 text-xs font-medium text-gray-600">
-                        {formatManilaDateTime(blotter.appointment_date)}
+                        {renderAppointmentCell(blotter)}
                       </div>
 
                       <div className="col-span-3 text-xs text-gray-500 truncate pr-4">
@@ -402,11 +496,11 @@ export function BlotterScreen() {
                       </div>
 
                       <div className="col-span-1 flex justify-end gap-1.5">
-                        {(status === "pending" || status === "scheduled" || status === "rejected") && (
+                        {canSchedule && (
                           <button
                             type="button"
                             onClick={() => handleScheduleOpen(blotter)}
-                            title={status === "pending" ? "Schedule appointment" : "Reschedule appointment"}
+                            title={status === "pending" ? "Accept and set time" : "Reschedule time"}
                             className="p-2 rounded-lg border border-blue-200 text-blue-600 hover:bg-blue-50 cursor-pointer"
                           >
                             <Calendar size={14} />
@@ -441,8 +535,8 @@ export function BlotterScreen() {
                       </div>
                     </div>
 
-                    {/* SCHEDULE FORM */}
-                    {isSchedulingThis && (
+                    {/* SCHEDULE FORM — only the time is chosen; the date is shown as text */}
+                    {isSchedulingThis && canSchedule && (
                       <form
                         onSubmit={handleScheduleSubmit}
                         className="mt-3 pt-3 border-t border-amber-200 grid grid-cols-1 md:grid-cols-3 gap-4 items-end"
@@ -454,23 +548,40 @@ export function BlotterScreen() {
                           <p className="whitespace-pre-wrap">
                             {blotter.description || "No details provided"}
                           </p>
+                          <p className="mt-2 text-[11px] text-gray-500">
+                            {status === "pending" ? "Requested day: " : "Appointment day: "}
+                            <span className="font-semibold text-gray-700">
+                              {formatDay(scheduleDate)}
+                            </span>
+                          </p>
                         </div>
+
                         <div>
                           <label
-                            htmlFor={`schedule-${blotter.id}`}
+                            htmlFor={`schedule-time-${blotter.id}`}
                             className="block text-xs font-semibold text-gray-600 uppercase tracking-wider mb-1.5"
                           >
-                            Date &amp; Time
+                            Time (30 min)
                           </label>
-                          <input
-                            id={`schedule-${blotter.id}`}
-                            type="datetime-local"
+                          <select
+                            id={`schedule-time-${blotter.id}`}
                             required
-                            value={scheduledDateTime}
-                            onChange={(e) => setScheduledDateTime(e.target.value)}
-                            className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs text-gray-900 focus:border-amber-500 focus:outline-none"
-                          />
+                            value={scheduleTime}
+                            onChange={(e) => setScheduleTime(e.target.value)}
+                            disabled={scheduleTimes.length === 0}
+                            className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs text-gray-900 focus:border-amber-500 focus:outline-none disabled:bg-gray-100 disabled:text-gray-400"
+                          >
+                            <option value="" disabled>
+                              {scheduleTimes.length === 0 ? "No open slots" : "Select a time"}
+                            </option>
+                            {scheduleTimes.map((slot) => (
+                              <option key={slot} value={slot}>
+                                {formatTime(slot)}
+                              </option>
+                            ))}
+                          </select>
                         </div>
+
                         <div className="md:col-span-3 flex justify-end gap-2">
                           <button
                             type="button"
@@ -481,10 +592,14 @@ export function BlotterScreen() {
                           </button>
                           <button
                             type="submit"
-                            disabled={isScheduling}
+                            disabled={isScheduling || !scheduleTime}
                             className="px-4 py-2 rounded-lg bg-amber-600 text-white font-medium text-sm hover:bg-amber-700 disabled:opacity-50"
                           >
-                            {isScheduling ? "Scheduling..." : "Schedule Appointment"}
+                            {isScheduling
+                              ? "Saving..."
+                              : status === "pending"
+                                ? "Accept and Set Time"
+                                : "Save New Time"}
                           </button>
                         </div>
                       </form>

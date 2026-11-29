@@ -1,14 +1,52 @@
 "use client";
 
-import { useState, useTransition, type FormEvent } from "react";
+import { useEffect, useState, useTransition, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { submitBlotterReport } from "@/app/pwa/(Resident-PWA)/resident/blotter/actions";
+import { getBlockedDatesAction } from "@/app/actions/blotter-dates-actions";
 
 const TZ = "Asia/Manila";
 
-// Returns YYYY-MM-DD for a Date, in Manila time.
-function formatManilaDate(date: Date) {
-  return date.toLocaleDateString("en-CA", { timeZone: TZ });
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/** Today's date in Manila, as YYYY-MM-DD. */
+function manilaToday(): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date());
+}
+
+/** Year and month (1-12) of a YYYY-MM-DD key. */
+function ymOf(key: string) {
+  const [year, month] = key.split("-").map(Number);
+  return { year, month };
+}
+
+function dayKey(year: number, month: number, day: number) {
+  return `${year}-${pad(month)}-${pad(day)}`;
+}
+
+/** Number of days in a month, computed in UTC so the viewer's timezone doesn't matter. */
+function daysInMonth(year: number, month: number) {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+/** Weekday (0 = Sunday) of the 1st of a month, in UTC. */
+function leadingBlanks(year: number, month: number) {
+  return new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
+}
+
+/** Moves a year/month pair forward or back by whole months. */
+function shiftMonth(year: number, month: number, delta: number) {
+  const d = new Date(Date.UTC(year, month - 1 + delta, 1));
+  return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1 };
+}
+
+/** "December 2026" for a year and month. */
+function monthLabel(year: number, month: number) {
+  return new Date(Date.UTC(year, month - 1, 1)).toLocaleDateString("en-US", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
 }
 
 /* Gold "Blotter" tile palette, lifted from the dashboard */
@@ -46,28 +84,49 @@ export default function BlotterReportingForm() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [submissionMessage, setSubmissionMessage] = useState("");
   const [submissionError, setSubmissionError] = useState("");
-  const [appointmentDate, setAppointmentDate] = useState("");
-  const [calendarMonth, setCalendarMonth] = useState(() => {
-    const [year, month] = formatManilaDate(new Date()).split("-").map(Number);
-    return new Date(year, month - 1, 1);
-  });
+  const [requestedDate, setRequestedDate] = useState("");
+  const [blockedDates, setBlockedDates] = useState<Set<string>>(new Set());
+  const [blockedError, setBlockedError] = useState("");
 
-  const today = formatManilaDate(new Date());
-  const monthLabel = calendarMonth.toLocaleDateString("en-PH", {
-    month: "long",
-    year: "numeric",
-    timeZone: TZ,
-  });
-  const daysInMonth = new Date(
-    calendarMonth.getFullYear(),
-    calendarMonth.getMonth() + 1,
-    0,
-  ).getDate();
-  const firstWeekday = new Date(
-    calendarMonth.getFullYear(),
-    calendarMonth.getMonth(),
-    1,
-  ).getDay();
+  const today = manilaToday();
+  const todayYM = ymOf(today);
+
+  // Visible month in the calendar, as year and month.
+  const [view, setView] = useState(todayYM);
+
+  // Load blocked dates whenever the visible month changes.
+  useEffect(() => {
+    let cancelled = false;
+    const from = dayKey(view.year, view.month, 1);
+    const next = shiftMonth(view.year, view.month, 1);
+    const to = dayKey(next.year, next.month, 1);
+
+    setBlockedError("");
+
+    getBlockedDatesAction({ from, to })
+      .then((res) => {
+        if (cancelled) return;
+        if (res.success) {
+          setBlockedDates(new Set(res.data));
+        } else {
+          setBlockedDates(new Set());
+          setBlockedError("Could not load unavailable dates. Please try again later.");
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setBlockedDates(new Set());
+          setBlockedError("Could not load unavailable dates. Please try again later.");
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [view.year, view.month]);
+
+  const firstWeekday = leadingBlanks(view.year, view.month);
+  const monthDays = daysInMonth(view.year, view.month);
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -78,9 +137,14 @@ export default function BlotterReportingForm() {
       return typeof value === "string" ? value.trim() : "";
     };
 
-    if (!appointmentDate || appointmentDate < today) {
+    if (!requestedDate || requestedDate < today) {
       setSubmissionMessage("");
-      setSubmissionError("Please select an available appointment day.");
+      setSubmissionError("Please select an available visit date.");
+      return;
+    }
+    if (blockedDates.has(requestedDate)) {
+      setSubmissionMessage("");
+      setSubmissionError("That date is not available. Please pick another day.");
       return;
     }
 
@@ -93,7 +157,7 @@ export default function BlotterReportingForm() {
         concern: readField("concern"),
         location: readField("location"),
         requestedHelp: readField("requestedHelp"),
-        appointmentDate,
+        requestedDate,
       });
 
       if (!result.ok) {
@@ -103,7 +167,7 @@ export default function BlotterReportingForm() {
 
       setSubmissionMessage(`Report submitted. Reference #${result.id}.`);
       form.reset();
-      setAppointmentDate("");
+      setRequestedDate("");
     });
   }
 
@@ -205,77 +269,77 @@ export default function BlotterReportingForm() {
             </label>
 
             <fieldset>
-              <legend className="mb-1.5 text-sm font-extrabold">
-                Choose an appointment day
-              </legend>
+              <legend className="mb-1.5 text-sm font-extrabold">Choose a visit date</legend>
               <p className="mb-3 text-xs font-medium text-slate-600">
-                Select a date for your blotter appointment.
+                The barangay will confirm your time. Gray dates are unavailable.
               </p>
+
               <div className="rounded-2xl border border-amber-200 bg-white p-3 shadow-[inset_0_2px_4px_rgba(0,0,0,0.05)]">
                 <div className="mb-3 flex items-center justify-between">
                   <button
                     type="button"
                     aria-label="Previous month"
-                    onClick={() =>
-                      setCalendarMonth(
-                        (month) => new Date(month.getFullYear(), month.getMonth() - 1, 1),
-                      )
-                    }
+                    onClick={() => setView((v) => shiftMonth(v.year, v.month, -1))}
                     className="rounded-lg px-3 py-1.5 font-bold text-amber-900 hover:bg-amber-50 focus:outline-none focus:ring-2 focus:ring-amber-500"
                   >
                     ‹
                   </button>
                   <h2 aria-live="polite" className="text-sm font-extrabold text-slate-800">
-                    {monthLabel}
+                    {monthLabel(view.year, view.month)}
                   </h2>
                   <button
                     type="button"
                     aria-label="Next month"
-                    onClick={() =>
-                      setCalendarMonth(
-                        (month) => new Date(month.getFullYear(), month.getMonth() + 1, 1),
-                      )
-                    }
+                    onClick={() => setView((v) => shiftMonth(v.year, v.month, 1))}
                     className="rounded-lg px-3 py-1.5 font-bold text-amber-900 hover:bg-amber-50 focus:outline-none focus:ring-2 focus:ring-amber-500"
                   >
                     ›
                   </button>
                 </div>
 
-                <div role="grid" aria-label={monthLabel} className="grid grid-cols-7 gap-1 text-center">
+                <div
+                  role="grid"
+                  aria-label={monthLabel(view.year, view.month)}
+                  className="grid grid-cols-7 gap-1 text-center"
+                >
                   {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((weekday) => (
                     <span key={weekday} role="columnheader" className="py-1 text-xs font-bold text-slate-500">
                       {weekday}
                     </span>
                   ))}
+
                   {Array.from({ length: firstWeekday }, (_, index) => (
                     <div key={`empty-${index}`} role="gridcell" aria-hidden="true" />
                   ))}
-                  {Array.from({ length: daysInMonth }, (_, index) => {
+
+                  {Array.from({ length: monthDays }, (_, index) => {
                     const day = index + 1;
-                    const date = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth(), day);
-                    const dateValue = formatManilaDate(date);
-                    const isPast = dateValue < today;
-                    const isSelected = dateValue === appointmentDate;
+                    const key = dayKey(view.year, view.month, day);
+                    const isPast = key < today;
+                    const isBlocked = blockedDates.has(key);
+                    const isDisabled = isPast || isBlocked;
+                    const isSelected = key === requestedDate;
+
+                    const stateClass = isSelected
+                      ? "bg-amber-600 text-white"
+                      : isBlocked
+                        ? "cursor-not-allowed bg-slate-100 text-slate-400 line-through"
+                        : isPast
+                          ? "cursor-not-allowed text-slate-300"
+                          : "text-slate-700 hover:bg-amber-100";
 
                     return (
-                      <div key={dateValue} role="gridcell">
+                      <div key={key} role="gridcell">
                         <button
                           type="button"
-                          aria-label={date.toLocaleDateString("en-PH", { dateStyle: "full", timeZone: TZ })}
+                          aria-label={`${key}${isBlocked ? ", unavailable" : ""}`}
                           aria-pressed={isSelected}
-                          disabled={isPast}
+                          disabled={isDisabled}
                           onClick={() => {
-                            setAppointmentDate(dateValue);
+                            setRequestedDate(key);
                             setSubmissionError("");
                           }}
-                          className={`aspect-square w-full rounded-full text-sm font-bold transition focus:outline-none focus:ring-2 focus:ring-amber-500 ${
-                            isSelected
-                              ? "bg-amber-600 text-white"
-                              : isPast
-                                ? "cursor-not-allowed text-slate-300"
-                                : "text-slate-700 hover:bg-amber-100"
-                          }`}
+                          className={`aspect-square w-full rounded-full text-sm font-bold transition focus:outline-none focus:ring-2 focus:ring-amber-500 ${stateClass}`}
                         >
                           {day}
                         </button>
@@ -285,13 +349,19 @@ export default function BlotterReportingForm() {
                 </div>
               </div>
 
+              {blockedError && (
+                <p className="mt-2 text-xs font-bold text-red-700" role="alert">
+                  {blockedError}
+                </p>
+              )}
+
               <p className="mt-2 text-sm font-bold text-slate-700" aria-live="polite">
-                {appointmentDate
-                  ? `Selected: ${new Date(`${appointmentDate}T00:00:00+08:00`).toLocaleDateString("en-PH", {
+                {requestedDate
+                  ? `Selected: ${new Date(`${requestedDate}T00:00:00+08:00`).toLocaleDateString("en-PH", {
                       dateStyle: "long",
                       timeZone: TZ,
                     })}`
-                  : "No appointment day selected."}
+                  : "No visit date selected."}
               </p>
             </fieldset>
 
