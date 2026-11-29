@@ -1,0 +1,317 @@
+'use client';
+
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import dynamic from 'next/dynamic';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import {
+  LiveKitRoom,
+  RoomAudioRenderer,
+  useConnectionState,
+  useLocalParticipant,
+  useParticipants,
+  useRoomContext,
+} from '@livekit/components-react';
+import { ConnectionState } from 'livekit-client';
+import { useLiveLocations, type LatLng, type Role } from '@/app/hooks/useLiveLocation';
+
+// The map is client-only because Leaflet needs `window`.
+const CallMap = dynamic(() => import('@/components/call/call-map'), {
+  ssr: false,
+  loading: () => (
+    <div className="flex h-72 w-full items-center justify-center rounded-2xl bg-slate-800 text-xs text-slate-400">
+      Loading map…
+    </div>
+  ),
+});
+
+// If we haven't heard from the other side in this long, treat them as not sharing.
+const LOCATION_STALE_MS = 10000;
+
+type TokenResult = { token: string; serverUrl: string } | { error: string };
+
+type Props = {
+  role: Role;
+  emergencyId: number;
+  roomKey: string; // e.g. "emergency-42", used as tracking:<roomKey>
+  supabase: SupabaseClient;
+  initialToken: string;
+  initialServerUrl: string;
+  fetchToken: () => Promise<TokenResult>; // used for the first join and for Rejoin
+  onExit: () => void; // go back to the dashboard
+  notesSlot?: ReactNode; // responder notes, rendered under the map
+  otherFallback?: LatLng | null; // the other pin before their live location arrives
+  callPanel?: ReactNode;   
+  onMyFix?: (fix: LatLng) => void;
+};
+
+export default function CallShell({
+  role,
+  emergencyId,
+  roomKey,
+  supabase,
+  initialToken,
+  initialServerUrl,
+  fetchToken,
+  onExit,
+  notesSlot,
+  otherFallback = null,
+  callPanel,   
+  onMyFix
+}: Props) {
+  const [token, setToken] = useState(initialToken);
+  const [serverUrl, setServerUrl] = useState(initialServerUrl);
+  const [inCall, setInCall] = useState(true);
+  const [rejoining, setRejoining] = useState(false);
+  const [rejoinError, setRejoinError] = useState<string | null>(null);
+  const [panel, setPanel] = useState<0 | 1>(0);
+  const [now, setNow] = useState(() => Date.now());
+  const scrollerRef = useRef<HTMLDivElement>(null);
+
+
+  
+  // Location runs for as long as this screen is open, even after the call ends.
+  const { mine, theirs, theirsAt } = useLiveLocations(supabase, roomKey, role, true);
+  
+  useEffect(() => {
+    if (mine && onMyFix) onMyFix(mine);
+  }, [mine, onMyFix]);
+
+  
+  // Re-check staleness every 2 seconds so the chip turns off without new messages.
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 2000);
+    return () => clearInterval(t);
+  }, []);
+  const otherLocating = theirsAt !== null && now - theirsAt < LOCATION_STALE_MS;
+
+  const goTo = (i: 0 | 1) => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    el.scrollTo({ left: i * el.clientWidth, behavior: 'smooth' });
+    setPanel(i);
+  };
+
+  // Keeps the active tab in sync when the user swipes instead of tapping.
+  const onScroll = () => {
+    const el = scrollerRef.current;
+    if (!el || el.clientWidth === 0) return;
+    setPanel(Math.round(el.scrollLeft / el.clientWidth) === 1 ? 1 : 0);
+  };
+
+  const rejoin = async () => {
+    setRejoining(true);
+    setRejoinError(null);
+    const res = await fetchToken();
+    setRejoining(false);
+    if ('error' in res) {
+      setRejoinError(res.error);
+      return;
+    }
+    setToken(res.token);
+    setServerUrl(res.serverUrl);
+    setInCall(true);
+  };
+
+  return (
+    <LiveKitRoom
+      token={token}
+      serverUrl={serverUrl}
+      connect={inCall}
+      audio
+      video={false}
+      onDisconnected={() => setInCall(false)}
+      className="flex h-dvh flex-col bg-gradient-to-b from-slate-900 to-slate-800 text-white"
+    >
+      <RoomAudioRenderer />
+
+      <nav className="flex items-center justify-between px-5 pb-2 pt-6">
+        <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-red-300">
+          Live · Emergency #{emergencyId}
+        </p>
+        <div className="flex gap-2">
+          <TabButton active={panel === 0} onClick={() => goTo(0)}>Call</TabButton>
+          <TabButton active={panel === 1} onClick={() => goTo(1)}>Map</TabButton>
+        </div>
+      </nav>
+
+      <div
+        ref={scrollerRef}
+        onScroll={onScroll}
+        className="flex flex-1 snap-x snap-mandatory overflow-x-auto overflow-y-hidden"
+      >
+                <section className="w-full shrink-0 snap-start overflow-y-auto">
+          {inCall && callPanel ? (
+            callPanel
+          ) : (
+            <CallPanel
+              role={role}
+              inCall={inCall}
+              otherLocating={otherLocating}
+              rejoining={rejoining}
+              rejoinError={rejoinError}
+              onRejoin={rejoin}
+              onExit={onExit}
+            />
+          )}
+        </section>
+
+        <section className="w-full shrink-0 snap-start overflow-y-auto">
+           <MapPanel role={role} mine={mine} theirs={theirs ?? otherFallback} notesSlot={notesSlot} />
+        </section>
+      </div>
+    </LiveKitRoom>
+  );
+}
+
+function TabButton({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      aria-pressed={active}
+      className={`rounded-full px-4 py-1.5 text-xs font-bold transition ${
+        active ? 'bg-white text-slate-900' : 'bg-slate-700 text-slate-200'
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function CallPanel({
+  role,
+  inCall,
+  otherLocating,
+  rejoining,
+  rejoinError,
+  onRejoin,
+  onExit,
+}: {
+  role: Role;
+  inCall: boolean;
+  otherLocating: boolean;
+  rejoining: boolean;
+  rejoinError: string | null;
+  onRejoin: () => void;
+  onExit: () => void;
+}) {
+  const room = useRoomContext();
+  const state = useConnectionState();
+  const participants = useParticipants();
+  const { localParticipant } = useLocalParticipant();
+
+  const otherLabel = role === 'resident' ? 'Responder' : 'Resident';
+  const otherPrefix = role === 'resident' ? 'Responder-' : 'Resident-';
+  const otherInCall = participants.some((p) => p.identity.startsWith(otherPrefix));
+
+  if (!inCall) {
+    return (
+      <div className="flex min-h-full flex-col items-center justify-center gap-5 px-6 py-10 text-center">
+        <p className="text-xs font-bold uppercase tracking-widest text-amber-300">Not in call</p>
+        <h2 className="text-xl font-bold">You have left the call</h2>
+        <p className="max-w-xs text-sm text-slate-300">
+          Please keep this screen open. We are still sharing your location for this emergency.
+        </p>
+
+        <button
+          onClick={onRejoin}
+          disabled={rejoining}
+          className="w-full max-w-xs rounded-2xl bg-white px-4 py-3.5 text-sm font-bold text-slate-900 disabled:opacity-60"
+        >
+          {rejoining ? 'Rejoining…' : 'Rejoin call'}
+        </button>
+        {rejoinError && <p className="text-xs text-red-300">{rejoinError}</p>}
+
+        <button
+          onClick={onExit}
+          className="w-full max-w-xs rounded-2xl border border-slate-600 px-4 py-3.5 text-sm font-bold text-slate-200"
+        >
+          Leave screen
+        </button>
+      </div>
+    );
+  }
+
+  const connected = state === ConnectionState.Connected;
+  const micOn = localParticipant.isMicrophoneEnabled;
+
+  return (
+    <div className="flex min-h-full flex-col items-center gap-6 px-6 py-10 text-center">
+      <h2 className="text-xl font-bold">{connected ? 'Connected' : 'Connecting…'}</h2>
+
+      <div className="flex gap-2 text-xs">
+        <Chip ok={otherInCall} label={otherInCall ? `${otherLabel} in call` : `${otherLabel} not in call`} />
+        <Chip ok={otherLocating} label={otherLocating ? `${otherLabel} location live` : `${otherLabel} location stale`} />
+      </div>
+
+      <div className="flex gap-4">
+        <button
+          onClick={() => localParticipant.setMicrophoneEnabled(!micOn)}
+          aria-pressed={!micOn}
+          className={`h-16 w-16 rounded-full text-xs font-bold ${
+            micOn ? 'bg-slate-700 text-white' : 'bg-white text-slate-900'
+          }`}
+        >
+          {micOn ? 'Mute' : 'Unmute'}
+        </button>
+        <button
+          onClick={() => room.disconnect()}
+          className="h-16 w-16 rounded-full bg-red-600 text-xs font-bold text-white"
+        >
+          End
+        </button>
+      </div>
+
+      <p className="max-w-xs text-xs text-slate-400">
+        Keep this screen open while you are on the call, so your location keeps sharing.
+      </p>
+    </div>
+  );
+}
+
+function Chip({ ok, label }: { ok: boolean; label: string }) {
+  return (
+    <span
+      className={`rounded-full border px-3 py-1 font-medium ${
+        ok ? 'border-emerald-500/40 text-emerald-300' : 'border-slate-600 text-slate-400'
+      }`}
+    >
+      {label}
+    </span>
+  );
+}
+
+function MapPanel({
+  role,
+  mine,
+  theirs,
+  notesSlot,
+}: {
+  role: Role;
+  mine: LatLng | null;
+  theirs: LatLng | null;
+  notesSlot?: ReactNode;
+}) {
+  // Map each pin to its role. `mine` is this device, `theirs` is the other side.
+  const resident = role === 'resident' ? mine : theirs;
+  const responder = role === 'responder' ? mine : theirs;
+
+  return (
+    <div className="flex flex-col gap-4 p-4">
+      <CallMap resident={resident} responder={responder} />
+      {!mine && (
+        <p className="text-center text-xs text-amber-300">
+          Fetching your location… keep this screen open.
+        </p>
+      )}
+      {notesSlot}
+    </div>
+  );
+}

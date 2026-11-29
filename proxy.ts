@@ -67,11 +67,11 @@ export async function proxy(request: NextRequest) {
   ]
 
   // Login pages (if already logged in, redirect away to dashboard)
-  const loginPaths = [
-    '/pwa/resident/login',
-    '/pwa/responder/login',
-    '/operator/login',
-  ]
+    const loginPaths = [
+      '/pwa/resident/login',
+      '/pwa/responder/login',
+      '/operator/login',
+    ]
 
   if (userId && loginPaths.includes(pathname)) {
     return NextResponse.redirect(new URL(getDashboardByRole(role), request.url))

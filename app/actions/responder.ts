@@ -208,15 +208,30 @@ export async function getResponderCallToken(
 /**
  * Marks the responder's own assigned emergency as resolved. Setting status to
  * 'resolved' is what disconnects the resident's call and unlocks their dashboard.
+ *//**
+ * Saves the responder's notes and marks their own assigned emergency as resolved,
+ * in one update. Setting status to 'resolved' is what ends the resident's call.
  */
-export async function resolveEmergency(emergencyId: number): Promise<ActionResult> {
+export async function resolveEmergency(
+  emergencyId: number,
+  notes: string
+): Promise<ActionResult> {
   const ctx = await requireResponder();
   if (!ctx.ok) return { success: false, error: ctx.error };
   const { supabase, responderId } = ctx;
 
+  const cleaned = notes.trim();
+  if (cleaned.length > 5000) {
+    return { success: false, error: 'Notes are too long (5000 characters max).' };
+  }
+
   const { data, error } = await supabase
     .from('tbl_emergency_req')
-    .update({ status: 'resolved', updated_at: new Date().toISOString() })
+    .update({
+      status: 'resolved',
+      notes: cleaned,
+      updated_at: new Date().toISOString(),
+    })
     .eq('id', emergencyId)
     .eq('responder_id', responderId)
     .eq('status', 'resolving')
