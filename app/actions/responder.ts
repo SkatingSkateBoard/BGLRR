@@ -295,7 +295,7 @@ export async function getRouteToResident(
 
   let res: Response;
   try {
-    res = await fetch('https://api.heigit.org/v2/directions/driving-car/geojson', {
+    res = await fetch('https://api.heigit.org/openrouteservice/v2/directions/driving-car/geojson', {
       method: 'POST',
       headers: {
         Authorization: apiKey,
@@ -314,7 +314,11 @@ export async function getRouteToResident(
     return { success: false, error: 'Routing service is unreachable. Check the connection.' };
   }
 
-  if (!res.ok) return { success: false, error: 'Routing service returned an error. Try again.' };
+    if (!res.ok) {
+    const body = await res.text();
+    console.error('ORS error', res.status, body);
+    return { success: false, error: `Routing service error (${res.status}). Try again.` };
+  }
 
   const json = await res.json();
   const feature = json?.features?.[0];

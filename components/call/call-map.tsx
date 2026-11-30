@@ -33,23 +33,41 @@ const PIN_STYLE: Record<PinKey, { color: string; label: string; icon: ReturnType
  */
 function FitOnce({ points }: { points: [number, number][] }) {
   const map = useMap();
-  const fittedCount = useState({ n: 0 })[0];
+  const [fittedCount, setFittedCount] = useState(0);
 
   useEffect(() => {
-    if (points.length === 0 || points.length <= fittedCount.n) return;
-    fittedCount.n = points.length;
+    if (points.length === 0 || points.length <= fittedCount) return;
+    setFittedCount(points.length);
 
     if (points.length === 1) {
       map.setView(points[0], 17);
     } else {
       map.fitBounds(latLngBounds(points), { padding: [40, 40], maxZoom: 18 });
     }
-  }, [map, points, fittedCount]);
+    // Only runs when the number of pins grows.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [map, points.length]);
 
   return null;
 }
 
-/** Positions for pins that are outside the visible map, pushed to the nearest edge. */
+/**
+ * Fits the map to a newly calculated route. `routeKey` changes only when a
+ * new route is calculated, so trimming the line never refits the map.
+ */
+function FitRoute({ route, routeKey }: { route: [number, number][] | null; routeKey: unknown }) {
+  const map = useMap();
+
+  useEffect(() => {
+    if (!route || route.length < 2 || !routeKey) return;
+    map.fitBounds(latLngBounds(route), { padding: [48, 48], maxZoom: 17 });
+    // Only refit on a new route, not on every trimmed update.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [map, routeKey]);
+
+  return null;
+}
+
 function computeEdges(map: LeafletMap, pins: Pin[]): EdgePin[] {
   const size = map.getSize();
   const cx = size.x / 2;
@@ -73,10 +91,7 @@ function computeEdges(map: LeafletMap, pins: Pin[]): EdgePin[] {
   return edges;
 }
 
-/**
- * Renders edge buttons for off-screen pins. Each button pans the map to its pin.
- * Rendered into the map container so it sits above the tiles.
- */
+/** Edge buttons for pins outside the view. Tapping one pans to that pin. */
 function EdgePins({ pins }: { pins: Pin[] }) {
   const map = useMap();
   const [edges, setEdges] = useState<EdgePin[]>([]);
@@ -126,10 +141,12 @@ export default function CallMap({
   resident,
   responder,
   route,
+  routeKey,
 }: {
   resident: LatLng | null;
   responder: LatLng | null;
   route?: [number, number][] | null;
+  routeKey?: unknown;
 }) {
   const pins = useMemo<Pin[]>(() => {
     const list: Pin[] = [];
@@ -149,8 +166,18 @@ export default function CallMap({
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
         />
 
+        {/* White casing first, then the blue line on top, so the route reads on any street color. */}
         {route && route.length > 1 && (
-          <Polyline positions={route} pathOptions={{ color: '#2563eb', weight: 5, opacity: 0.85 }} />
+          <>
+            <Polyline
+              positions={route}
+              pathOptions={{ color: '#ffffff', weight: 9, opacity: 0.95, lineCap: 'round', lineJoin: 'round' }}
+            />
+            <Polyline
+              positions={route}
+              pathOptions={{ color: '#2563eb', weight: 5, opacity: 1, lineCap: 'round', lineJoin: 'round' }}
+            />
+          </>
         )}
 
         {pins.map((p) => (
@@ -158,6 +185,7 @@ export default function CallMap({
         ))}
 
         <FitOnce points={points} />
+        <FitRoute route={route ?? null} routeKey={routeKey} />
         <EdgePins pins={pins} />
       </MapContainer>
     </div>

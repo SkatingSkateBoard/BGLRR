@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import dynamic from 'next/dynamic';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
@@ -25,6 +25,9 @@ const CallMap = dynamic(() => import('@/components/call/call-map'), {
 });
 
 const LOCATION_STALE_MS = 10000;
+const MIN_ROUTE_DISTANCE_M = 30; // closer than this, GPS error is bigger than the gap
+const DEST_MOVED_HINT_M = 50; // warn when the resident has moved this far from the route's end
+const PROGRESS_LOOKAHEAD = 200; // how many route points ahead we check for progress
 
 type TokenResult = { token: string; serverUrl: string } | { error: string };
 
@@ -32,20 +35,39 @@ export type RouteResult =
   | { success: true; coords: [number, number][]; distanceM: number }
   | { success: false; error: string };
 
+type RouteState = {
+  coords: [number, number][]; // the full route as calculated
+  to: LatLng; // where the route ends
+  indirect: boolean;
+};
+
 type Props = {
   role: Role;
   emergencyId: number;
   roomKey: string; // e.g. "emergency-42", used as tracking:<roomKey>
   supabase: SupabaseClient;
   fetchToken: () => Promise<TokenResult>; // called on Join and Rejoin, never on page open
+  autoJoin?: boolean; // true when opened from the dashboard's Join button
+  onJoined?: () => void; // lets the page remember that this device joined
   onMyFix?: (fix: LatLng) => void;
   notesSlot?: ReactNode;
   otherFallback?: LatLng | null;
   callPanel?: ReactNode;
   fetchRoute?: (from: LatLng, to: LatLng) => Promise<RouteResult>;
-  autoJoin?: boolean; // true when the page was opened from the dashboard's Join button
-  onJoined?: () => void; // lets the page remember that this device joined
 };
+
+function haversineMeters(a: LatLng, b: LatLng) {
+  const R = 6371000;
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const dLat = toRad(b.lat - a.lat);
+  const dLng = toRad(b.lng - a.lng);
+  const h =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+const toLatLng = ([lat, lng]: [number, number]): LatLng => ({ lat, lng });
 
 export default function CallShell({
   role,
@@ -53,13 +75,13 @@ export default function CallShell({
   roomKey,
   supabase,
   fetchToken,
+  autoJoin = false,
+  onJoined,
   onMyFix,
   notesSlot,
   otherFallback = null,
   callPanel,
   fetchRoute,
-  autoJoin,
-  onJoined
 }: Props) {
   const [token, setToken] = useState<string | null>(null);
   const [serverUrl, setServerUrl] = useState<string | null>(null);
@@ -72,10 +94,13 @@ export default function CallShell({
   const [now, setNow] = useState(() => Date.now());
   const scrollerRef = useRef<HTMLDivElement>(null);
 
-  const [route, setRoute] = useState<[number, number][] | null>(null);
-  const [routeDistance, setRouteDistance] = useState<number | null>(null);
+  // Route state. One calculation per tap. Progress is tracked locally, with no extra requests.
+  const [routeState, setRouteState] = useState<RouteState | null>(null);
+  const [progress, setProgress] = useState(0); // index of the next route point still ahead
+  const progressRef = useRef(0); // mirrors `progress` so it only ever moves forward
   const [routing, setRouting] = useState(false);
   const [routeError, setRouteError] = useState<string | null>(null);
+  const [arrivedNotice, setArrivedNotice] = useState(false);
 
   // Location and call status run from the moment the screen opens, joined or not.
   const { mine, theirs, theirsAt, otherInCall } = useLiveLocations(supabase, roomKey, role, joined);
@@ -95,6 +120,62 @@ export default function CallShell({
   const destination = theirs ?? otherFallback;
   const otherLabel = role === 'resident' ? 'Responder' : 'Resident';
 
+  // Advance progress only forward, checking a window of points ahead of where we already are.
+  // Points behind the responder are never looked at again, so old segments can't come back.
+  useEffect(() => {
+    if (!routeState || !mine) return;
+    const pts = routeState.coords;
+    const end = Math.min(pts.length - 1, progressRef.current + PROGRESS_LOOKAHEAD);
+
+    let best = progressRef.current;
+    let bestD = haversineMeters(mine, toLatLng(pts[best]));
+    for (let i = best + 1; i <= end; i++) {
+      const d = haversineMeters(mine, toLatLng(pts[i]));
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    }
+
+    if (best !== progressRef.current) {
+      progressRef.current = best;
+      setProgress(best);
+    }
+  }, [mine, routeState]);
+
+  // What's left of the route: from the responder's pin through the points still ahead.
+  const remaining = useMemo(() => {
+    if (!routeState || !mine) return null;
+    const line: [number, number][] = [
+      [mine.lat, mine.lng],
+      ...routeState.coords.slice(progress),
+    ];
+    let meters = 0;
+    for (let i = 1; i < line.length; i++) {
+      meters += haversineMeters(toLatLng(line[i - 1]), toLatLng(line[i]));
+    }
+    return { line, meters };
+  }, [routeState, mine, progress]);
+
+  // Straight-line distance to the other person. Used for arrival and the too-close check.
+  const straightM = mine && destination ? haversineMeters(mine, destination) : null;
+  const arrived = straightM !== null && straightM < MIN_ROUTE_DISTANCE_M;
+
+  // Arrival removes the route automatically, so no old line stays on the map.
+  useEffect(() => {
+    if (arrived && routeState) {
+      progressRef.current = 0;
+      setProgress(0);
+      setRouteState(null);
+      setArrivedNotice(true);
+    }
+  }, [arrived, routeState]);
+
+  const destMoved =
+    routeState !== null && destination !== null
+      ? haversineMeters(destination, routeState.to) >= DEST_MOVED_HINT_M
+      : false;
+
   const join = async () => {
     setJoining(true);
     setJoinError(null);
@@ -108,15 +189,18 @@ export default function CallShell({
     setServerUrl(res.serverUrl);
     setEverJoined(true);
     setJoined(true);
+    onJoined?.();
   };
 
+  // Auto-join once when opened from the Join button. Never on a plain page open.
   const autoJoinedRef = useRef(false);
-useEffect(() => {
-  if (autoJoin && !autoJoinedRef.current) {
-    autoJoinedRef.current = true;
-    join();
-  }
-}, [autoJoin])
+  useEffect(() => {
+    if (autoJoin && !autoJoinedRef.current) {
+      autoJoinedRef.current = true;
+      join();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoJoin]);
 
   const goTo = (i: 0 | 1) => {
     const el = scrollerRef.current;
@@ -132,6 +216,7 @@ useEffect(() => {
     setPanel(Math.round(el.scrollLeft / el.clientWidth) === 1 ? 1 : 0);
   };
 
+  // One calculation per tap. Recalculate replaces the route and resets progress.
   const requestRoute = async () => {
     if (!fetchRoute) return;
     if (!mine) {
@@ -143,23 +228,40 @@ useEffect(() => {
       return;
     }
 
+    const apart = haversineMeters(mine, destination);
+    if (apart < MIN_ROUTE_DISTANCE_M) {
+      setRouteState(null);
+      progressRef.current = 0;
+      setProgress(0);
+      setRouteError("You're already at the resident's location.");
+      return;
+    }
+
     setRouting(true);
     setRouteError(null);
+    setArrivedNotice(false);
     const res = await fetchRoute(mine, destination);
     setRouting(false);
 
-    if (res.success) {
-      setRoute(res.coords);
-      setRouteDistance(res.distanceM);
-    } else {
+    if (!res.success) {
       setRouteError(res.error);
+      return;
     }
+
+    // A route far longer than the straight distance usually means a bad road match or a detour.
+    const indirect = res.distanceM > apart * 2.5 && res.distanceM - apart > 300;
+
+    progressRef.current = 0;
+    setProgress(0);
+    setRouteState({ coords: res.coords, to: destination, indirect });
   };
 
   const clearRoute = () => {
-    setRoute(null);
-    setRouteDistance(null);
+    progressRef.current = 0;
+    setProgress(0);
+    setRouteState(null);
     setRouteError(null);
+    setArrivedNotice(false);
   };
 
   return (
@@ -217,12 +319,17 @@ useEffect(() => {
             theirs={destination}
             notesSlot={notesSlot}
             canRoute={!!fetchRoute}
-            route={route}
-            routeDistance={routeDistance}
+            hasRoute={routeState !== null}
+            routeLine={remaining?.line ?? null}
+            routeKey={routeState}
+            remainingM={remaining?.meters ?? null}
+            arrivedNotice={arrivedNotice}
+            destMoved={destMoved}
+            indirect={routeState?.indirect ?? false}
             routing={routing}
             routeError={routeError}
             onRoute={requestRoute}
-            onClearRoute={clearRoute}
+            onClear={clearRoute}
           />
         </section>
       </div>
@@ -252,7 +359,7 @@ function TabButton({
   );
 }
 
-/** Shown whenever this device is not in the LiveKit call. Shows status and the Join or Rejoin button. */
+/** Shown whenever this device is not in the LiveKit call. */
 function JoinView({
   joining,
   joinError,
@@ -377,25 +484,34 @@ function MapPanel({
   theirs,
   notesSlot,
   canRoute,
-  route,
-  routeDistance,
+  hasRoute,
+  routeLine,
+  routeKey,
+  remainingM,
+  arrivedNotice,
+  destMoved,
+  indirect,
   routing,
   routeError,
   onRoute,
-  onClearRoute,
-  
+  onClear,
 }: {
   role: Role;
   mine: LatLng | null;
   theirs: LatLng | null;
   notesSlot?: ReactNode;
   canRoute: boolean;
-  route: [number, number][] | null;
-  routeDistance: number | null;
+  hasRoute: boolean;
+  routeLine: [number, number][] | null;
+  routeKey: unknown;
+  remainingM: number | null;
+  arrivedNotice: boolean;
+  destMoved: boolean;
+  indirect: boolean;
   routing: boolean;
   routeError: string | null;
   onRoute: () => void;
-  onClearRoute: () => void;
+  onClear: () => void;
 }) {
   // Map each pin to its role. `mine` is this device, `theirs` is the other side.
   const resident = role === 'resident' ? mine : theirs;
@@ -403,7 +519,7 @@ function MapPanel({
 
   return (
     <div className="flex flex-col gap-4 p-4">
-      <CallMap resident={resident} responder={responder} route={route} />
+      <CallMap resident={resident} responder={responder} route={routeLine} routeKey={routeKey} />
 
       {!mine && (
         <p className="text-center text-xs text-amber-300">
@@ -413,27 +529,41 @@ function MapPanel({
 
       {canRoute && (
         <div className="space-y-2 rounded-2xl bg-slate-800 p-3">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex gap-2">
             <button
               onClick={onRoute}
               disabled={routing}
               className="flex-1 rounded-xl bg-white py-2.5 text-xs font-bold text-slate-900 disabled:opacity-60"
             >
-              {routing ? 'Calculating…' : route ? 'Recalculate route' : 'Route to resident'}
+              {routing ? 'Calculating…' : hasRoute ? 'Recalculate route' : 'Route to resident'}
             </button>
-            {route && (
+            {hasRoute && (
               <button
-                onClick={onClearRoute}
-                className="rounded-xl border border-slate-600 px-3 py-2.5 text-xs font-bold text-slate-200"
+                onClick={onClear}
+                className="rounded-xl border border-slate-600 px-3 text-xs font-bold text-slate-200"
               >
                 Clear
               </button>
             )}
           </div>
 
-          {route && routeDistance !== null && (
-            <p className="text-xs text-slate-300">Route: {formatDistance(routeDistance)}</p>
+          {arrivedNotice && (
+            <p className="text-xs text-emerald-300">You've reached the resident's location. Route cleared.</p>
           )}
+          {hasRoute && remainingM !== null && (
+            <p className="text-xs text-slate-200">{formatDistance(remainingM)} remaining</p>
+          )}
+          {destMoved && (
+            <p className="text-[11px] text-amber-300">
+              The resident has moved. Tap Recalculate for an updated route.
+            </p>
+          )}
+          {indirect && (
+            <p className="text-[11px] text-amber-300">
+              This route is much longer than the straight distance. Check the map before following it.
+            </p>
+          )}
+          {hasRoute && <p className="text-[10px] text-slate-500">Routing by openrouteservice (HeiGIT)</p>}
           {routeError && <p className="text-xs text-red-300">{routeError}</p>}
         </div>
       )}
