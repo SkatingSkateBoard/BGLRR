@@ -24,7 +24,6 @@ const CallMap = dynamic(() => import('@/components/call/call-map'), {
   ),
 });
 
-const LOCATION_STALE_MS = 10000;
 const MIN_ROUTE_DISTANCE_M = 30; // closer than this, GPS error is bigger than the gap
 const DEST_MOVED_HINT_M = 50; // warn when the resident has moved this far from the route's end
 const PROGRESS_LOOKAHEAD = 200; // how many route points ahead we check for progress
@@ -54,7 +53,29 @@ type Props = {
   otherFallback?: LatLng | null;
   callPanel?: ReactNode;
   fetchRoute?: (from: LatLng, to: LatLng) => Promise<RouteResult>;
+  showOperatorChip?: boolean; // show "Operator not in call" even before the operator reports in
+  status?: string | null; // the request's status, shown as a pill in the header
 };
+
+const STATUS_STYLE: Record<string, { label: string; cls: string }> = {
+  pending: { label: 'Pending', cls: 'border-amber-500/40 bg-amber-500/15 text-amber-300' },
+  'on-standby': { label: 'On standby', cls: 'border-amber-500/40 bg-amber-500/15 text-amber-300' },
+  active: { label: 'Active', cls: 'border-sky-500/40 bg-sky-500/15 text-sky-300' },
+  resolving: { label: 'Responder assigned', cls: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300' },
+  resolved: { label: 'Resolved', cls: 'border-slate-500/40 bg-slate-500/15 text-slate-300' },
+};
+
+function StatusPill({ status }: { status: string }) {
+  const s = STATUS_STYLE[status] ?? {
+    label: status,
+    cls: 'border-slate-500/40 bg-slate-500/15 text-slate-300',
+  };
+  return (
+    <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${s.cls}`}>
+      {s.label}
+    </span>
+  );
+}
 
 function haversineMeters(a: LatLng, b: LatLng) {
   const R = 6371000;
@@ -82,6 +103,8 @@ export default function CallShell({
   otherFallback = null,
   callPanel,
   fetchRoute,
+  showOperatorChip = false,
+  status = null,
 }: Props) {
   const [token, setToken] = useState<string | null>(null);
   const [serverUrl, setServerUrl] = useState<string | null>(null);
@@ -91,7 +114,6 @@ export default function CallShell({
   const [joinError, setJoinError] = useState<string | null>(null);
 
   const [panel, setPanel] = useState<0 | 1>(0);
-  const [now, setNow] = useState(() => Date.now());
   const scrollerRef = useRef<HTMLDivElement>(null);
 
   // Route state. One calculation per tap. Progress is tracked locally, with no extra requests.
@@ -103,25 +125,25 @@ export default function CallShell({
   const [arrivedNotice, setArrivedNotice] = useState(false);
 
   // Location and call status run from the moment the screen opens, joined or not.
-  const { mine, theirs, theirsAt, otherInCall } = useLiveLocations(supabase, roomKey, role, joined);
+  const { mine, theirs, otherInCall, operatorInCall } = useLiveLocations(
+    supabase,
+    roomKey,
+    role,
+    joined
+  );
 
   useEffect(() => {
     if (mine && onMyFix) onMyFix(mine);
   }, [mine, onMyFix]);
 
-  // Re-check staleness every 2 seconds so the chip turns off without new messages.
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 2000);
-    return () => clearInterval(t);
-  }, []);
-  const otherLocating = theirsAt !== null && now - theirsAt < LOCATION_STALE_MS;
-
   // The other person's pin: live location if we have it, otherwise the saved fallback.
   const destination = theirs ?? otherFallback;
   const otherLabel = role === 'resident' ? 'Responder' : 'Resident';
 
+  // The operator chip shows when the operator is in the call, or when this page says it should always show.
+  const showOperator = operatorInCall || showOperatorChip;
+
   // Advance progress only forward, checking a window of points ahead of where we already are.
-  // Points behind the responder are never looked at again, so old segments can't come back.
   useEffect(() => {
     if (!routeState || !mine) return;
     const pts = routeState.coords;
@@ -233,7 +255,7 @@ export default function CallShell({
       setRouteState(null);
       progressRef.current = 0;
       setProgress(0);
-      setRouteError("You're currently near the resident's location.");
+      setRouteError("You're already at the resident's location.");
       return;
     }
 
@@ -281,9 +303,12 @@ export default function CallShell({
       <RoomAudioRenderer />
 
       <nav className="flex items-center justify-between px-5 pb-2 pt-6">
-        <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-red-300">
-          Live · Emergency #{emergencyId}
-        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-red-300">
+            Emergency #{emergencyId}
+          </p>
+          {status && <StatusPill status={status} />}
+        </div>
         <div className="flex gap-2">
           <TabButton active={panel === 0} onClick={() => goTo(0)}>Call</TabButton>
           <TabButton active={panel === 1} onClick={() => goTo(1)}>Map</TabButton>
@@ -297,7 +322,13 @@ export default function CallShell({
       >
         <section className="w-full shrink-0 snap-start overflow-y-auto">
           {joined ? (
-            callPanel ?? <DefaultCallPanel role={role} otherLocating={otherLocating} />
+            callPanel ?? (
+              <DefaultCallPanel
+                role={role}
+                operatorInCall={operatorInCall}
+                showOperator={showOperator}
+              />
+            )
           ) : (
             <JoinView
               joining={joining}
@@ -306,7 +337,8 @@ export default function CallShell({
               onJoin={join}
               otherLabel={otherLabel}
               otherInCall={otherInCall}
-              otherLocating={otherLocating}
+              operatorInCall={operatorInCall}
+              showOperator={showOperator}
               myLocating={mine !== null}
             />
           )}
@@ -367,7 +399,8 @@ function JoinView({
   onJoin,
   otherLabel,
   otherInCall,
-  otherLocating,
+  operatorInCall,
+  showOperator,
   myLocating,
 }: {
   joining: boolean;
@@ -376,7 +409,8 @@ function JoinView({
   onJoin: () => void;
   otherLabel: string;
   otherInCall: boolean;
-  otherLocating: boolean;
+  operatorInCall: boolean;
+  showOperator: boolean;
   myLocating: boolean;
 }) {
   return (
@@ -393,10 +427,9 @@ function JoinView({
 
       <div className="flex flex-wrap justify-center gap-2 text-xs">
         <Chip ok={otherInCall} label={otherInCall ? `${otherLabel} in call` : `${otherLabel} not in call`} />
-        <Chip
-          ok={otherLocating}
-          label={otherLocating ? `${otherLabel} location live` : `${otherLabel} location stale`}
-        />
+        {showOperator && (
+          <Chip ok={operatorInCall} label={operatorInCall ? 'Operator in call' : 'Operator not in call'} />
+        )}
         <Chip ok={myLocating} label={myLocating ? 'Your GPS live' : 'Your GPS waiting'} />
       </div>
 
@@ -412,7 +445,15 @@ function JoinView({
   );
 }
 
-function DefaultCallPanel({ role, otherLocating }: { role: Role; otherLocating: boolean }) {
+function DefaultCallPanel({
+  role,
+  operatorInCall,
+  showOperator,
+}: {
+  role: Role;
+  operatorInCall: boolean;
+  showOperator: boolean;
+}) {
   const room = useRoomContext();
   const state = useConnectionState();
   const participants = useParticipants();
@@ -429,12 +470,11 @@ function DefaultCallPanel({ role, otherLocating }: { role: Role; otherLocating: 
     <div className="flex min-h-full flex-col items-center gap-6 px-6 py-10 text-center">
       <h2 className="text-xl font-bold">{connected ? 'Connected' : 'Connecting…'}</h2>
 
-      <div className="flex gap-2 text-xs">
+      <div className="flex flex-wrap justify-center gap-2 text-xs">
         <Chip ok={otherInCall} label={otherInCall ? `${otherLabel} in call` : `${otherLabel} not in call`} />
-        <Chip
-          ok={otherLocating}
-          label={otherLocating ? `${otherLabel} location live` : `${otherLabel} location stale`}
-        />
+        {showOperator && (
+          <Chip ok={operatorInCall} label={operatorInCall ? 'Operator in call' : 'Operator not in call'} />
+        )}
       </div>
 
       <div className="flex gap-4">
