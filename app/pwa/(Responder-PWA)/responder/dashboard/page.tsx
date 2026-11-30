@@ -4,7 +4,7 @@
 // Dashboard with dispatch alerts (push, sound, hidden-tab notification) and notes on the active assignment.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { createClient } from '@/utils/supabase/client';
 import { savePushSubscription } from '@/app/actions/notify';
 import {
@@ -59,7 +59,11 @@ const STATUS_LABEL: Record<PushStatus, string> = {
   insecure: 'Needs HTTPS',
 };
 
+// Per-emergency call state on this device: 'autojoin' (Join tapped) or 'joined'.
+const callKey = (id: number) => `responder-call-${id}`;
+
 export default function ResponderDashboardPage() {
+  const router = useRouter();
   const [supabase] = useState(() => createClient());
 
   const [standby, setStandby] = useState<EmergencyRow[]>([]);
@@ -67,6 +71,7 @@ export default function ResponderDashboardPage() {
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [banner, setBanner] = useState<Banner>(null);
+  const [openingCall, setOpeningCall] = useState(false);
 
   const [pushStatus, setPushStatus] = useState<PushStatus>('checking');
   const [subscribing, setSubscribing] = useState(false);
@@ -74,6 +79,8 @@ export default function ResponderDashboardPage() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const activeIdRef = useRef<number | null>(null);
   const refetchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const activeId = active?.id ?? null;
 
   const load = useCallback(async () => {
     const res = await getStandbyAndActiveEmergencies();
@@ -92,8 +99,19 @@ export default function ResponderDashboardPage() {
   }, [load]);
 
   useEffect(() => {
-    activeIdRef.current = active?.id ?? null;
-  }, [active]);
+    activeIdRef.current = activeId;
+  }, [activeId]);
+
+  // Responders who already joined this assignment on this device go straight back to the call.
+  // Claiming alone does not redirect: the flag is only set by the Join button.
+  useEffect(() => {
+    if (loading || activeId === null) return;
+    const state = localStorage.getItem(callKey(activeId));
+    if (state === 'joined' || state === 'autojoin') {
+      setOpeningCall(true);
+      router.replace(`/pwa/responder/call/emergency-${activeId}`);
+    }
+  }, [activeId, loading, router]);
 
   // Initial load + check the current push subscription state.
   useEffect(() => {
@@ -268,11 +286,27 @@ export default function ResponderDashboardPage() {
     const res = await resolveEmergency(id, notes);
     setBusyId(null);
     if (res.success) {
+      localStorage.removeItem(callKey(id));
       setBanner({ type: 'success', text: `Emergency #${id} marked as resolved.` });
       await load();
     }
     return res;
   };
+
+  // Tapping Join is the only way into the call from here. It marks the assignment
+  // so the call page connects once and later visits go straight to the call.
+  const handleJoin = (id: number) => {
+    localStorage.setItem(callKey(id), 'autojoin');
+    router.push(`/pwa/responder/call/emergency-${id}`);
+  };
+
+  if (openingCall) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-100 text-sm text-slate-500">
+        Opening your call…
+      </div>
+    );
+  }
 
   const pushDisabled = subscribing || pushStatus === 'unsupported' || pushStatus === 'insecure';
 
@@ -350,12 +384,12 @@ export default function ResponderDashboardPage() {
 
       {active && (
         <div className="fixed inset-x-0 bottom-0 border-t border-slate-200 bg-white px-4 pb-6 pt-3">
-          <Link
-            href={`/pwa/responder/call/emergency-${active.id}`}
-            className="block rounded-2xl bg-slate-900 py-3.5 text-center text-sm font-bold text-white"
+          <button
+            onClick={() => handleJoin(active.id)}
+            className="block w-full rounded-2xl bg-slate-900 py-3.5 text-center text-sm font-bold text-white"
           >
             Join voice call
-          </Link>
+          </button>
         </div>
       )}
     </div>

@@ -43,6 +43,8 @@ type Props = {
   otherFallback?: LatLng | null;
   callPanel?: ReactNode;
   fetchRoute?: (from: LatLng, to: LatLng) => Promise<RouteResult>;
+  autoJoin?: boolean; // true when the page was opened from the dashboard's Join button
+  onJoined?: () => void; // lets the page remember that this device joined
 };
 
 export default function CallShell({
@@ -56,6 +58,8 @@ export default function CallShell({
   otherFallback = null,
   callPanel,
   fetchRoute,
+  autoJoin,
+  onJoined
 }: Props) {
   const [token, setToken] = useState<string | null>(null);
   const [serverUrl, setServerUrl] = useState<string | null>(null);
@@ -105,6 +109,14 @@ export default function CallShell({
     setEverJoined(true);
     setJoined(true);
   };
+
+  const autoJoinedRef = useRef(false);
+useEffect(() => {
+  if (autoJoin && !autoJoinedRef.current) {
+    autoJoinedRef.current = true;
+    join();
+  }
+}, [autoJoin])
 
   const goTo = (i: 0 | 1) => {
     const el = scrollerRef.current;
@@ -371,6 +383,7 @@ function MapPanel({
   routeError,
   onRoute,
   onClearRoute,
+  
 }: {
   role: Role;
   mine: LatLng | null;

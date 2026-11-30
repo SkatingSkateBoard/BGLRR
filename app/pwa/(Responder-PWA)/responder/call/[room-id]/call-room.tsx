@@ -1,5 +1,7 @@
 'use client';
 
+// app/pwa/(Responder-PWA)/responder/call/[room-id]/call-room.tsx
+
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -15,7 +17,7 @@ import type { LatLng } from '@/app/hooks/useLiveLocation';
 
 const DASHBOARD = '/pwa/responder/dashboard';
 
-// Only used when the emergency ends. The call itself has no exit.
+// Only shown when the emergency ends. The call itself has no exit.
 function Fallback({ children }: { children: ReactNode }) {
   return (
     <div className="flex min-h-screen flex-col items-center justify-center gap-6 bg-slate-900 px-6 text-center text-white">
@@ -33,9 +35,20 @@ function Fallback({ children }: { children: ReactNode }) {
 export default function CallRoom({ emergencyId }: { emergencyId: number }) {
   const router = useRouter();
   const [supabase] = useState(() => createClient());
+  const callKey = `responder-call-${emergencyId}`;
 
   const [ended, setEnded] = useState<string | null>(null);
   const [coords, setCoords] = useState<LatLng | null>(null);
+  const [autoJoin, setAutoJoin] = useState(false);
+
+  // 'autojoin' is set by the dashboard's Join button and used once.
+  // It becomes 'joined' right away, so a refresh doesn't connect again.
+  useEffect(() => {
+    if (localStorage.getItem(callKey) === 'autojoin') {
+      localStorage.setItem(callKey, 'joined');
+      setAutoJoin(true);
+    }
+  }, [callKey]);
 
   // Called by the shell on Join and Rejoin. Nothing connects on page open.
   const fetchToken = useCallback(async () => {
@@ -45,10 +58,13 @@ export default function CallRoom({ emergencyId }: { emergencyId: number }) {
       : { error: res.error };
   }, [emergencyId]);
 
-  // Saves the notes and resolves in one server call. On success, leave the call screen.
+  // Saves the notes and resolves in one server call. On success, clear the flag and leave.
   const handleResolve = async (notes: string) => {
     const res = await resolveEmergency(emergencyId, notes);
-    if (res.success) router.replace(DASHBOARD);
+    if (res.success) {
+      localStorage.removeItem(callKey);
+      router.replace(DASHBOARD);
+    }
     return res;
   };
 
@@ -100,6 +116,8 @@ export default function CallRoom({ emergencyId }: { emergencyId: number }) {
       roomKey={`emergency-${emergencyId}`}
       supabase={supabase}
       fetchToken={fetchToken}
+      autoJoin={autoJoin}
+      onJoined={() => localStorage.setItem(callKey, 'joined')}
       otherFallback={coords}
       fetchRoute={(from, to) => getRouteToResident(emergencyId, from, to)}
       notesSlot={<NotesPanel emergencyId={emergencyId} onResolve={handleResolve} />}
