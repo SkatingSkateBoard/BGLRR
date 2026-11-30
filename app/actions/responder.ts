@@ -249,3 +249,84 @@ export async function resolveEmergency(
   revalidatePath(DASHBOARD_PATH);
   return { success: true };
 }
+
+/**
+ * Driving route from the responder's position to the resident's pin.
+ * Calculated on the server so the ORS API key never reaches the browser.
+ * Only the assigned responder of a 'resolving' emergency can request it.
+ */
+export async function getRouteToResident(
+  emergencyId: number,
+  from: { lat: number; lng: number },
+  to: { lat: number; lng: number }
+): Promise<ActionResult<{ coords: [number, number][]; distanceM: number }>> {
+  const ctx = await requireResponder();
+  if (!ctx.ok) return { success: false, error: ctx.error };
+  const { supabase, responderId } = ctx;
+
+  const validPoint = (p: { lat: number; lng: number }) =>
+    Number.isFinite(p.lat) &&
+    Number.isFinite(p.lng) &&
+    Math.abs(p.lat) <= 90 &&
+    Math.abs(p.lng) <= 180;
+
+  if (!validPoint(from) || !validPoint(to)) {
+    return { success: false, error: 'Invalid coordinates.' };
+  }
+
+  const { data, error } = await supabase
+    .from('tbl_emergency_req')
+    .select('id')
+    .eq('id', emergencyId)
+    .eq('responder_id', responderId)
+    .eq('status', 'resolving')
+    .maybeSingle();
+
+  if (error) return { success: false, error: error.message };
+  if (!data) {
+    return {
+      success: false,
+      error: 'You are not assigned to this emergency, or it is no longer active.',
+    };
+  }
+
+  const apiKey = process.env.HEIGIT_KEY;
+  if (!apiKey) return { success: false, error: 'Routing is not configured on the server.' };
+
+  let res: Response;
+  try {
+    res = await fetch('https://api.heigit.org/v2/directions/driving-car/geojson', {
+      method: 'POST',
+      headers: {
+        Authorization: apiKey,
+        'Content-Type': 'application/json',
+      },
+      // ORS takes [longitude, latitude], the reverse of Leaflet.
+      body: JSON.stringify({
+        coordinates: [
+          [from.lng, from.lat],
+          [to.lng, to.lat],
+        ],
+      }),
+      cache: 'no-store',
+    });
+  } catch {
+    return { success: false, error: 'Routing service is unreachable. Check the connection.' };
+  }
+
+  if (!res.ok) return { success: false, error: 'Routing service returned an error. Try again.' };
+
+  const json = await res.json();
+  const feature = json?.features?.[0];
+  const line = feature?.geometry?.coordinates;
+  const distanceM = feature?.properties?.summary?.distance;
+
+  if (!Array.isArray(line) || typeof distanceM !== 'number') {
+    return { success: false, error: 'No route found between these points.' };
+  }
+
+  // Convert [lng, lat] back to [lat, lng] for Leaflet.
+  const coords = line.map(([lng, lat]: [number, number]) => [lat, lng] as [number, number]);
+
+  return { success: true, coords, distanceM };
+}

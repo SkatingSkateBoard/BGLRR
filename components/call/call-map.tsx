@@ -1,73 +1,164 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
-import { divIcon, latLngBounds } from 'leaflet';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { divIcon, latLngBounds, type Map as LeafletMap } from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { MapContainer, TileLayer, Marker, useMap } from 'react-leaflet';
+import { MapContainer, Marker, Polyline, TileLayer, useMap, useMapEvents } from 'react-leaflet';
 
 type LatLng = { lat: number; lng: number };
+type PinKey = 'resident' | 'responder';
+type Pin = { key: PinKey; lat: number; lng: number };
+type EdgePin = Pin & { x: number; y: number };
 
-// Custom dot icons. Leaflet's default marker PNGs often break under bundlers,
-// and a divIcon avoids that asset problem entirely.
+// Distance from the container edge for edge buttons, in pixels.
+const EDGE_MARGIN = 28;
+
 const makeIcon = (color: string, label: string) =>
   divIcon({
     className: '',
-    html: `<div style="background:${color};width:28px;height:28px;border-radius:9999px;border:3px solid white;box-shadow:0 0 0 2px rgba(0,0,0,.3);display:flex;align-items:center;justify-content:center;color:white;font:700 11px system-ui">${label}</div>`,
-    iconSize: [28, 28],
-    iconAnchor: [14, 14],
+    html: `<div style="background:${color};height:28px;min-width:28px;padding:0 6px;border-radius:9999px;border:3px solid white;box-shadow:0 0 0 2px rgba(0,0,0,.3);display:flex;align-items:center;justify-content:center;color:white;font:700 11px system-ui;white-space:nowrap">${label}</div>`,
+    iconSize: [36, 28],
+    iconAnchor: [18, 14],
   });
 
-const RESIDENT_ICON = makeIcon('#dc2626', 'R');
-const RESPONDER_ICON = makeIcon('#059669', 'Y');
+const PIN_STYLE: Record<PinKey, { color: string; label: string; icon: ReturnType<typeof makeIcon> }> = {
+  resident: { color: '#dc2626', label: 'R', icon: makeIcon('#dc2626', 'R') },
+  responder: { color: '#059669', label: 'RSP', icon: makeIcon('#059669', 'RSP') },
+};
 
-// Fits the map to the pins once, when they first appear.
-// Refitting on every update would fight the user's panning.
+/**
+ * Fits the map to the pins when a new pin appears (1 → 2). Plain position
+ * updates don't refit, so panning isn't interrupted.
+ */
 function FitOnce({ points }: { points: [number, number][] }) {
   const map = useMap();
-  const didFit = useRef(false);
+  const fittedCount = useState({ n: 0 })[0];
 
   useEffect(() => {
-    if (didFit.current || points.length === 0) return;
-    didFit.current = true;
+    if (points.length === 0 || points.length <= fittedCount.n) return;
+    fittedCount.n = points.length;
+
     if (points.length === 1) {
       map.setView(points[0], 17);
     } else {
       map.fitBounds(latLngBounds(points), { padding: [40, 40], maxZoom: 18 });
     }
-  }, [map, points]);
+  }, [map, points, fittedCount]);
 
   return null;
+}
+
+/** Positions for pins that are outside the visible map, pushed to the nearest edge. */
+function computeEdges(map: LeafletMap, pins: Pin[]): EdgePin[] {
+  const size = map.getSize();
+  const cx = size.x / 2;
+  const cy = size.y / 2;
+  const edges: EdgePin[] = [];
+
+  for (const pin of pins) {
+    const p = map.latLngToContainerPoint([pin.lat, pin.lng]);
+    const inside = p.x >= 0 && p.x <= size.x && p.y >= 0 && p.y <= size.y;
+    if (inside) continue;
+
+    const dx = p.x - cx;
+    const dy = p.y - cy;
+    const sx = dx !== 0 ? (cx - EDGE_MARGIN) / Math.abs(dx) : Infinity;
+    const sy = dy !== 0 ? (cy - EDGE_MARGIN) / Math.abs(dy) : Infinity;
+    const s = Math.min(sx, sy);
+
+    edges.push({ ...pin, x: cx + dx * s, y: cy + dy * s });
+  }
+
+  return edges;
+}
+
+/**
+ * Renders edge buttons for off-screen pins. Each button pans the map to its pin.
+ * Rendered into the map container so it sits above the tiles.
+ */
+function EdgePins({ pins }: { pins: Pin[] }) {
+  const map = useMap();
+  const [edges, setEdges] = useState<EdgePin[]>([]);
+
+  const update = useCallback(() => {
+    setEdges(computeEdges(map, pins));
+  }, [map, pins]);
+
+  useEffect(() => {
+    update();
+  }, [update]);
+
+  useMapEvents({
+    move: update,
+    zoom: update,
+    resize: update,
+  });
+
+  return createPortal(
+    edges.map((e) => {
+      const style = PIN_STYLE[e.key];
+      return (
+        <button
+          key={e.key}
+          type="button"
+          title={`Show ${e.key}`}
+          onClick={() => map.panTo([e.lat, e.lng])}
+          style={{
+            left: e.x,
+            top: e.y,
+            transform: 'translate(-50%, -50%)',
+            backgroundColor: style.color,
+            minWidth: 36,
+            zIndex: 1000,
+          }}
+          className="absolute flex h-9 items-center justify-center rounded-full border-2 border-white px-2 text-xs font-bold text-white shadow-lg"
+        >
+          {style.label}
+        </button>
+      );
+    }),
+    map.getContainer()
+  );
 }
 
 export default function CallMap({
   resident,
   responder,
+  route,
 }: {
   resident: LatLng | null;
   responder: LatLng | null;
+  route?: [number, number][] | null;
 }) {
-  const points: [number, number][] = [];
-  if (resident) points.push([resident.lat, resident.lng]);
-  if (responder) points.push([responder.lat, responder.lng]);
+  const pins = useMemo<Pin[]>(() => {
+    const list: Pin[] = [];
+    if (resident) list.push({ key: 'resident', lat: resident.lat, lng: resident.lng });
+    if (responder) list.push({ key: 'responder', lat: responder.lat, lng: responder.lng });
+    return list;
+  }, [resident, responder]);
 
+  const points = useMemo(() => pins.map((p) => [p.lat, p.lng] as [number, number]), [pins]);
   const start: [number, number] = points[0] ?? [0, 0];
 
   return (
-    <div className="h-72 w-full overflow-hidden rounded-2xl">
+    <div className="relative h-72 w-full overflow-hidden rounded-2xl">
       <MapContainer center={start} zoom={points.length ? 16 : 2} style={{ height: '100%', width: '100%' }}>
         <TileLayer
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
         />
 
-        {resident && (
-          <Marker position={[resident.lat, resident.lng]} icon={RESIDENT_ICON} />
-        )}
-        {responder && (
-          <Marker position={[responder.lat, responder.lng]} icon={RESPONDER_ICON} />
+        {route && route.length > 1 && (
+          <Polyline positions={route} pathOptions={{ color: '#2563eb', weight: 5, opacity: 0.85 }} />
         )}
 
+        {pins.map((p) => (
+          <Marker key={p.key} position={[p.lat, p.lng]} icon={PIN_STYLE[p.key].icon} />
+        ))}
+
         <FitOnce points={points} />
+        <EdgePins pins={pins} />
       </MapContainer>
     </div>
   );

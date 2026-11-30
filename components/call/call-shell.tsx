@@ -29,6 +29,10 @@ const LOCATION_STALE_MS = 10000;
 
 type TokenResult = { token: string; serverUrl: string } | { error: string };
 
+export type RouteResult =
+  | { success: true; coords: [number, number][]; distanceM: number }
+  | { success: false; error: string };
+
 type Props = {
   role: Role;
   emergencyId: number;
@@ -36,12 +40,14 @@ type Props = {
   supabase: SupabaseClient;
   initialToken: string;
   initialServerUrl: string;
-  fetchToken: () => Promise<TokenResult>; // used for the first join and for Rejoin
+  fetchToken: () => Promise<TokenResult>; // first join and Rejoin
   onExit: () => void; // go back to the dashboard
+  onMyFix?: (fix: LatLng) => void; // lets a page save this device's fixes
   notesSlot?: ReactNode; // responder notes, rendered under the map
   otherFallback?: LatLng | null; // the other pin before their live location arrives
-  callPanel?: ReactNode;   
-  onMyFix?: (fix: LatLng) => void;
+  callPanel?: ReactNode; // a page's own in-call panel
+  fetchRoute?: (from: LatLng, to: LatLng) => Promise<RouteResult>; // enables the route button
+  
 };
 
 export default function CallShell({
@@ -53,10 +59,11 @@ export default function CallShell({
   initialServerUrl,
   fetchToken,
   onExit,
+  onMyFix,
   notesSlot,
   otherFallback = null,
-  callPanel,   
-  onMyFix
+  callPanel,
+  fetchRoute,
 }: Props) {
   const [token, setToken] = useState(initialToken);
   const [serverUrl, setServerUrl] = useState(initialServerUrl);
@@ -67,22 +74,27 @@ export default function CallShell({
   const [now, setNow] = useState(() => Date.now());
   const scrollerRef = useRef<HTMLDivElement>(null);
 
+  const [route, setRoute] = useState<[number, number][] | null>(null);
+  const [routeDistance, setRouteDistance] = useState<number | null>(null);
+  const [routing, setRouting] = useState(false);
+  const [routeError, setRouteError] = useState<string | null>(null);
 
-  
   // Location runs for as long as this screen is open, even after the call ends.
   const { mine, theirs, theirsAt } = useLiveLocations(supabase, roomKey, role, true);
-  
+
   useEffect(() => {
     if (mine && onMyFix) onMyFix(mine);
   }, [mine, onMyFix]);
 
-  
   // Re-check staleness every 2 seconds so the chip turns off without new messages.
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 2000);
     return () => clearInterval(t);
   }, []);
   const otherLocating = theirsAt !== null && now - theirsAt < LOCATION_STALE_MS;
+
+  // The other person's pin: live location if we have it, otherwise the saved fallback.
+  const destination = theirs ?? otherFallback;
 
   const goTo = (i: 0 | 1) => {
     const el = scrollerRef.current;
@@ -112,6 +124,36 @@ export default function CallShell({
     setInCall(true);
   };
 
+  const requestRoute = async () => {
+    if (!fetchRoute) return;
+    if (!mine) {
+      setRouteError('Waiting for your GPS fix.');
+      return;
+    }
+    if (!destination) {
+      setRouteError("Waiting for the resident's location.");
+      return;
+    }
+
+    setRouting(true);
+    setRouteError(null);
+    const res = await fetchRoute(mine, destination);
+    setRouting(false);
+
+    if (res.success) {
+      setRoute(res.coords);
+      setRouteDistance(res.distanceM);
+    } else {
+      setRouteError(res.error);
+    }
+  };
+
+  const clearRoute = () => {
+    setRoute(null);
+    setRouteDistance(null);
+    setRouteError(null);
+  };
+
   return (
     <LiveKitRoom
       token={token}
@@ -139,14 +181,11 @@ export default function CallShell({
         onScroll={onScroll}
         className="flex flex-1 snap-x snap-mandatory overflow-x-auto overflow-y-hidden"
       >
-                <section className="w-full shrink-0 snap-start overflow-y-auto">
-          {inCall && callPanel ? (
-            callPanel
+        <section className="w-full shrink-0 snap-start overflow-y-auto">
+          {inCall ? (
+            callPanel ?? <DefaultCallPanel role={role} otherLocating={otherLocating} />
           ) : (
-            <CallPanel
-              role={role}
-              inCall={inCall}
-              otherLocating={otherLocating}
+            <LeftCallView
               rejoining={rejoining}
               rejoinError={rejoinError}
               onRejoin={rejoin}
@@ -156,7 +195,19 @@ export default function CallShell({
         </section>
 
         <section className="w-full shrink-0 snap-start overflow-y-auto">
-           <MapPanel role={role} mine={mine} theirs={theirs ?? otherFallback} notesSlot={notesSlot} />
+          <MapPanel
+            role={role}
+            mine={mine}
+            theirs={destination}
+            notesSlot={notesSlot}
+            canRoute={!!fetchRoute}
+            route={route}
+            routeDistance={routeDistance}
+            routing={routing}
+            routeError={routeError}
+            onRoute={requestRoute}
+            onClearRoute={clearRoute}
+          />
         </section>
       </div>
     </LiveKitRoom>
@@ -185,23 +236,45 @@ function TabButton({
   );
 }
 
-function CallPanel({
-  role,
-  inCall,
-  otherLocating,
+function LeftCallView({
   rejoining,
   rejoinError,
   onRejoin,
   onExit,
 }: {
-  role: Role;
-  inCall: boolean;
-  otherLocating: boolean;
   rejoining: boolean;
   rejoinError: string | null;
   onRejoin: () => void;
   onExit: () => void;
 }) {
+  return (
+    <div className="flex min-h-full flex-col items-center justify-center gap-5 px-6 py-10 text-center">
+      <p className="text-xs font-bold uppercase tracking-widest text-amber-300">Not in call</p>
+      <h2 className="text-xl font-bold">You have left the call</h2>
+      <p className="max-w-xs text-sm text-slate-300">
+        Please keep this screen open. We are still sharing your location for this emergency.
+      </p>
+
+      <button
+        onClick={onRejoin}
+        disabled={rejoining}
+        className="w-full max-w-xs rounded-2xl bg-white px-4 py-3.5 text-sm font-bold text-slate-900 disabled:opacity-60"
+      >
+        {rejoining ? 'Rejoining…' : 'Rejoin call'}
+      </button>
+      {rejoinError && <p className="text-xs text-red-300">{rejoinError}</p>}
+
+      <button
+        onClick={onExit}
+        className="w-full max-w-xs rounded-2xl border border-slate-600 px-4 py-3.5 text-sm font-bold text-slate-200"
+      >
+        Leave screen
+      </button>
+    </div>
+  );
+}
+
+function DefaultCallPanel({ role, otherLocating }: { role: Role; otherLocating: boolean }) {
   const room = useRoomContext();
   const state = useConnectionState();
   const participants = useParticipants();
@@ -210,34 +283,6 @@ function CallPanel({
   const otherLabel = role === 'resident' ? 'Responder' : 'Resident';
   const otherPrefix = role === 'resident' ? 'Responder-' : 'Resident-';
   const otherInCall = participants.some((p) => p.identity.startsWith(otherPrefix));
-
-  if (!inCall) {
-    return (
-      <div className="flex min-h-full flex-col items-center justify-center gap-5 px-6 py-10 text-center">
-        <p className="text-xs font-bold uppercase tracking-widest text-amber-300">Not in call</p>
-        <h2 className="text-xl font-bold">You have left the call</h2>
-        <p className="max-w-xs text-sm text-slate-300">
-          Please keep this screen open. We are still sharing your location for this emergency.
-        </p>
-
-        <button
-          onClick={onRejoin}
-          disabled={rejoining}
-          className="w-full max-w-xs rounded-2xl bg-white px-4 py-3.5 text-sm font-bold text-slate-900 disabled:opacity-60"
-        >
-          {rejoining ? 'Rejoining…' : 'Rejoin call'}
-        </button>
-        {rejoinError && <p className="text-xs text-red-300">{rejoinError}</p>}
-
-        <button
-          onClick={onExit}
-          className="w-full max-w-xs rounded-2xl border border-slate-600 px-4 py-3.5 text-sm font-bold text-slate-200"
-        >
-          Leave screen
-        </button>
-      </div>
-    );
-  }
 
   const connected = state === ConnectionState.Connected;
   const micOn = localParticipant.isMicrophoneEnabled;
@@ -288,16 +333,34 @@ function Chip({ ok, label }: { ok: boolean; label: string }) {
   );
 }
 
+function formatDistance(meters: number) {
+  return meters >= 1000 ? `${(meters / 1000).toFixed(1)} km` : `${Math.round(meters)} m`;
+}
+
 function MapPanel({
   role,
   mine,
   theirs,
   notesSlot,
+  canRoute,
+  route,
+  routeDistance,
+  routing,
+  routeError,
+  onRoute,
+  onClearRoute,
 }: {
   role: Role;
   mine: LatLng | null;
   theirs: LatLng | null;
   notesSlot?: ReactNode;
+  canRoute: boolean;
+  route: [number, number][] | null;
+  routeDistance: number | null;
+  routing: boolean;
+  routeError: string | null;
+  onRoute: () => void;
+  onClearRoute: () => void;
 }) {
   // Map each pin to its role. `mine` is this device, `theirs` is the other side.
   const resident = role === 'resident' ? mine : theirs;
@@ -305,12 +368,41 @@ function MapPanel({
 
   return (
     <div className="flex flex-col gap-4 p-4">
-      <CallMap resident={resident} responder={responder} />
+      <CallMap resident={resident} responder={responder} route={route} />
+
       {!mine && (
         <p className="text-center text-xs text-amber-300">
           Fetching your location… keep this screen open.
         </p>
       )}
+
+      {canRoute && (
+        <div className="space-y-2 rounded-2xl bg-slate-800 p-3">
+          <div className="flex items-center justify-between gap-2">
+            <button
+              onClick={onRoute}
+              disabled={routing}
+              className="flex-1 rounded-xl bg-white py-2.5 text-xs font-bold text-slate-900 disabled:opacity-60"
+            >
+              {routing ? 'Calculating…' : route ? 'Recalculate route' : 'Route to resident'}
+            </button>
+            {route && (
+              <button
+                onClick={onClearRoute}
+                className="rounded-xl border border-slate-600 px-3 py-2.5 text-xs font-bold text-slate-200"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+
+          {route && routeDistance !== null && (
+            <p className="text-xs text-slate-300">Route: {formatDistance(routeDistance)}</p>
+          )}
+          {routeError && <p className="text-xs text-red-300">{routeError}</p>}
+        </div>
+      )}
+
       {notesSlot}
     </div>
   );

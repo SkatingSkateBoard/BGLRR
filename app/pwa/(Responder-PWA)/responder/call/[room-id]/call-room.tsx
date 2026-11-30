@@ -6,7 +6,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/utils/supabase/client';
-import { getResponderCallToken, resolveEmergency } from '@/app/actions/responder';
+import { getResponderCallToken, resolveEmergency, getRouteToResident } from '@/app/actions/responder';  
 import CallShell from '@/components/call/call-shell';
 import NotesPanel from '@/components/call/notes-panel';
 import type { LatLng } from '@/app/hooks/useLiveLocation';
@@ -130,6 +130,7 @@ export default function CallRoom({ emergencyId }: { emergencyId: number }) {
       onExit={leave}
       otherFallback={coords}
       notesSlot={<NotesPanel emergencyId={emergencyId} onResolve={handleResolve} />}
+      fetchRoute={(from, to) => getRouteToResident(emergencyId, from, to)}
     />
-  );
+  );  
 }
