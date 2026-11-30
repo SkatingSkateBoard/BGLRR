@@ -233,7 +233,7 @@ export default function CallShell({
       setRouteState(null);
       progressRef.current = 0;
       setProgress(0);
-      setRouteError("You're already at the resident's location.");
+      setRouteError("You're currently near the resident's location.");
       return;
     }
 

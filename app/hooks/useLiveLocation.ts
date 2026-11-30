@@ -9,7 +9,7 @@ export type Role = 'resident' | 'responder';
 const BROADCAST_MS = 3000;
 
 type PresenceEntry = {
-  role: Role;
+  role: Role | 'operator';
   inCall?: boolean;
   lat?: number;
   lng?: number;
@@ -31,11 +31,19 @@ export function useLiveLocations(
   const [theirs, setTheirs] = useState<LatLng | null>(null);
   const [theirsAt, setTheirsAt] = useState<number | null>(null);
   const [otherInCall, setOtherInCall] = useState(false);
+  const [operatorInCall, setOperatorInCall] = useState(false);
 
-  // A ref, so changing inCall doesn't tear down and recreate the channel.
+  // A ref so the snapshot always reads the latest call state without
+  // recreating the channel when inCall changes.
   const inCallRef = useRef(inCall);
   useEffect(() => {
     inCallRef.current = inCall;
+  }, [inCall]);
+
+  // Lets the effect below push the current status right away.
+  const pushStatusRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    pushStatusRef.current?.();
   }, [inCall]);
 
   const otherRole: Role = role === 'resident' ? 'responder' : 'resident';
@@ -59,6 +67,17 @@ export function useLiveLocations(
       },
     });
 
+    // Sends the current status now, but only once the channel can send.
+    pushStatusRef.current = () => {
+      if (!ready) {
+        console.log(`[status] ${role} not ready, skipped push`);
+        return;
+      }
+      const snap = snapshot();
+      console.log(`[status] ${role} pushing inCall=${snap.inCall}`);
+      channel.track(snap);
+    };
+
     channel
       .on('broadcast', { event: otherEvent }, ({ payload }) => {
         setTheirs({ lat: payload.lat, lng: payload.lng });
@@ -67,7 +86,12 @@ export function useLiveLocations(
       .on('presence', { event: 'sync' }, () => {
         const entries = Object.values(channel.presenceState<PresenceEntry>()).flat();
 
-        setOtherInCall(entries.some((p) => p.role === otherRole && p.inCall === true));
+        const otherIn = entries.some((p) => p.role === otherRole && p.inCall === true);
+        setOtherInCall(otherIn);
+        setOperatorInCall(entries.some((p) => p.role === 'operator' && p.inCall === true));
+
+        const seen = entries.map((p) => `${p.role}:inCall=${p.inCall}`).join(', ');
+        console.log(`[status] ${role} sees [${seen}] → other=${otherIn}`);
 
         const other = entries.find((p) => p.role === otherRole && p.lat != null && p.lng != null);
         if (other) {
@@ -76,6 +100,7 @@ export function useLiveLocations(
         }
       })
       .subscribe(async (status) => {
+        console.log(`[status] ${role} channel tracking:${roomKey} → ${status}`);
         // A channel can only send after it reaches SUBSCRIBED.
         if (status === 'SUBSCRIBED') {
           ready = true;
@@ -110,11 +135,12 @@ export function useLiveLocations(
     }, BROADCAST_MS);
 
     return () => {
+      pushStatusRef.current = null;
       clearInterval(timer);
       if (watchId !== null) navigator.geolocation.clearWatch(watchId);
       supabase.removeChannel(channel);
     };
   }, [supabase, roomKey, role, otherRole, otherEvent, myEvent]);
 
-  return { mine, theirs, theirsAt, otherInCall };
+  return { mine, theirs, theirsAt, otherInCall, operatorInCall };
 }
