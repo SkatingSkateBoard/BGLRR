@@ -1,7 +1,7 @@
 'use client';
 
 // app/pwa/(Responder-PWA)/responder/dashboard/page.tsx
-// Merged: redesigned dashboard + dispatch alerts (push, sound, hidden-tab notification).
+// Dashboard with dispatch alerts (push, sound, hidden-tab notification) and notes on the active assignment.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -13,7 +13,8 @@ import {
   resolveEmergency,
   type EmergencyRow,
 } from '@/app/actions/responder';
-import {logout} from '@/app/actions/auth';
+import { logout } from '@/app/actions/auth';
+import NotesPanel from '@/components/call/notes-panel';
 
 type Banner = { type: 'success' | 'error'; text: string } | null;
 type PushStatus = 'checking' | 'subscribed' | 'unsubscribed' | 'denied' | 'unsupported' | 'insecure';
@@ -65,7 +66,6 @@ export default function ResponderDashboardPage() {
   const [active, setActive] = useState<EmergencyRow | null>(null);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<number | null>(null);
-  const [confirmingResolve, setConfirmingResolve] = useState(false);
   const [banner, setBanner] = useState<Banner>(null);
 
   const [pushStatus, setPushStatus] = useState<PushStatus>('checking');
@@ -258,20 +258,20 @@ export default function ResponderDashboardPage() {
     setBusyId(null);
   };
 
-  const handleResolve = async () => {
-    if (!active) return;
+  // Saves the notes and resolves in one server call. NotesPanel shows any error
+  // inline and keeps the draft if this fails.
+  const handleResolve = async (notes: string) => {
+    if (!active) return { success: false as const, error: 'No active emergency.' };
     const id = active.id;
     setBusyId(id);
     setBanner(null);
-    const res = await resolveEmergency(id);
-    setBanner(
-      res.success
-        ? { type: 'success', text: `Emergency #${id} marked as resolved.` }
-        : { type: 'error', text: res.error }
-    );
-    setConfirmingResolve(false);
-    await load();
+    const res = await resolveEmergency(id, notes);
     setBusyId(null);
+    if (res.success) {
+      setBanner({ type: 'success', text: `Emergency #${id} marked as resolved.` });
+      await load();
+    }
+    return res;
   };
 
   const pushDisabled = subscribing || pushStatus === 'unsupported' || pushStatus === 'insecure';
@@ -283,10 +283,10 @@ export default function ResponderDashboardPage() {
         <h1 className="mt-0.5 text-xl font-extrabold">Responder Dashboard</h1>
         <p className="text-xs text-slate-400">Barangay Greater Lagro (BGLRR)</p>
         <form action={() => logout('responder')}>
-          <button type="submit" className="rounded-xl border border-white/20 px-3 py-1.5 text-xs font-semibold text-white">
+          <button type="submit" className="mt-3 rounded-xl border border-white/20 px-3 py-1.5 text-xs font-semibold text-white">
             Log out
           </button>
-      </form>
+        </form>
       </header>
 
       <main className="flex flex-1 flex-col gap-4 overflow-auto p-4 pb-40">
@@ -342,7 +342,7 @@ export default function ResponderDashboardPage() {
         {loading ? (
           <p className="text-sm text-slate-500">Loading…</p>
         ) : active ? (
-          <ActiveAssignment emergency={active} />
+          <ActiveAssignment emergency={active} onResolve={handleResolve} />
         ) : (
           <StandbyList items={standby} busyId={busyId} onClaim={handleClaim} onRefresh={load} />
         )}
@@ -350,45 +350,12 @@ export default function ResponderDashboardPage() {
 
       {active && (
         <div className="fixed inset-x-0 bottom-0 border-t border-slate-200 bg-white px-4 pb-6 pt-3">
-          {confirmingResolve ? (
-            <div className="space-y-3">
-              <p className="text-sm text-slate-800">
-                Mark #{active.id} as resolved? This ends the resident&apos;s call.
-              </p>
-              <div className="grid grid-cols-2 gap-2.5">
-                <button
-                  onClick={() => setConfirmingResolve(false)}
-                  disabled={busyId === active.id}
-                  className="rounded-2xl border border-slate-200 bg-white py-3.5 text-sm font-bold text-slate-800 disabled:opacity-50"
-                >
-                  Cancel
-                </button>
-                <button
-                  onClick={handleResolve}
-                  disabled={busyId === active.id}
-                  className="rounded-2xl bg-red-600 py-3.5 text-sm font-bold text-white disabled:opacity-50"
-                >
-                  {busyId === active.id ? 'Resolving…' : 'Yes, resolve'}
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="grid grid-cols-2 gap-2.5">
-              <Link
-                href={`/pwa/responder/call/emergency-${active.id}`}
-                className="rounded-2xl bg-slate-900 py-3.5 text-center text-sm font-bold text-white"
-              >
-                Join voice call
-              </Link>
-              <button
-                onClick={() => setConfirmingResolve(true)}
-                disabled={busyId === active.id}
-                className="rounded-2xl bg-red-600 py-3.5 text-sm font-bold text-white disabled:opacity-50"
-              >
-                Mark as resolved
-              </button>
-            </div>
-          )}
+          <Link
+            href={`/pwa/responder/call/emergency-${active.id}`}
+            className="block rounded-2xl bg-slate-900 py-3.5 text-center text-sm font-bold text-white"
+          >
+            Join voice call
+          </Link>
         </div>
       )}
     </div>
@@ -397,7 +364,13 @@ export default function ResponderDashboardPage() {
 
 /* ----------------------------- Active assignment ---------------------------- */
 
-function ActiveAssignment({ emergency }: { emergency: EmergencyRow }) {
+function ActiveAssignment({
+  emergency,
+  onResolve,
+}: {
+  emergency: EmergencyRow;
+  onResolve: (notes: string) => Promise<{ success: true } | { success: false; error: string }>;
+}) {
   const coords =
     emergency.current_latitude != null && emergency.current_longitude != null
       ? { lat: emergency.current_latitude, lng: emergency.current_longitude }
@@ -458,6 +431,9 @@ function ActiveAssignment({ emergency }: { emergency: EmergencyRow }) {
           </div>
         </div>
       )}
+
+      {/* Notes and resolve live here. Keyed by id so each emergency gets its own draft. */}
+      <NotesPanel key={emergency.id} emergencyId={emergency.id} onResolve={onResolve} />
     </section>
   );
 }
