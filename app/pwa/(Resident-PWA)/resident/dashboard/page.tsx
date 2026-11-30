@@ -1,34 +1,24 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { isResidentVerified } from "@/app/actions/auth";
 import { getActiveEmergencyCall } from "@/app/actions/resident";
-import { createClient } from "@/utils/supabase/client";
 import ReportingDashboard from "@/components/resident-comps/reporting-page";
 import { ResidentPushBanner } from "@/components/resident-comps/resident-push-banner";
 
 type VerificationStatus = "verified" | "pending" | "rejected" | null;
 
-type ActiveEmergency = {
-  emergency: { id: number; status: string; category: string; created_at: string };
-  roomId: string;
-  livekitToken: string;
-};
-
 export default function ReportingPage() {
   const router = useRouter();
-  const supabase = createClient();
 
   const [isVerified, setIsVerified] = useState<VerificationStatus>(null);
+  // Stays true until we know there's no active emergency, so the dashboard never flashes.
+  const [checkingActive, setCheckingActive] = useState(true);
   const [isLocationBlocked, setIsLocationBlocked] = useState(false);
   const [isInstalledApp, setIsInstalledApp] = useState(false);
 
-  const [checkingActive, setCheckingActive] = useState(true);
-  const [activeEmergency, setActiveEmergency] = useState<ActiveEmergency | null>(null);
-  const [rejoining, setRejoining] = useState(false);
-  const lastPingRef = useRef<number>(0);
-
+  // 1. Verification
   useEffect(() => {
     const checkVerification = async () => {
       const result = await isResidentVerified();
@@ -39,15 +29,34 @@ export default function ReportingPage() {
       } else if (!result.success) {
         router.push("/pwa/resident/login");
       }
-
       setIsVerified(result.status);
     };
-
     checkVerification();
   }, [router]);
 
+  // 2. An unresolved emergency goes straight to the call page.
+  // replace() keeps Back from returning here during an active emergency.
   useEffect(() => {
     if (isVerified !== "verified") return;
+    let cancelled = false;
+
+    getActiveEmergencyCall().then((active) => {
+      if (cancelled) return;
+      if (active) {
+        router.replace(`/pwa/resident/call/${active.roomId}`);
+      } else {
+        setCheckingActive(false);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isVerified, router]);
+
+  // 3. Location check, only for residents who can report. Active calls skip it.
+  useEffect(() => {
+    if (isVerified !== "verified" || checkingActive) return;
 
     const installed =
       window.matchMedia("(display-mode: standalone)").matches ||
@@ -62,101 +71,19 @@ export default function ReportingPage() {
     navigator.geolocation.getCurrentPosition(
       () => setIsLocationBlocked(false),
       (error) => {
-        if (error.code === error.PERMISSION_DENIED) {
-          setIsLocationBlocked(true);
-        }
+        if (error.code === error.PERMISSION_DENIED) setIsLocationBlocked(true);
       },
       { enableHighAccuracy: true }
     );
 
     if (navigator.permissions) {
       navigator.permissions.query({ name: "geolocation" }).then((status) => {
-        status.onchange = () => {
-          setIsLocationBlocked(status.state === "denied");
-        };
+        status.onchange = () => setIsLocationBlocked(status.state === "denied");
       });
     }
-  }, [isVerified]);
+  }, [isVerified, checkingActive]);
 
-  // Check if resident already has an active (non-resolved) emergency
-  useEffect(() => {
-    if (isVerified !== "verified") return;
-
-    let mounted = true;
-    getActiveEmergencyCall().then((data) => {
-      if (!mounted) return;
-      setActiveEmergency(data);
-      setCheckingActive(false);
-    });
-
-    return () => {
-      mounted = false;
-    };
-  }, [isVerified]);
-
-  // Unlock dashboard automatically when 'resolved' or deleted by operator
-  useEffect(() => {
-    const emergencyId = activeEmergency?.emergency?.id;
-    if (!emergencyId) return;
-
-    const channel = supabase
-      .channel(`resident-active-req-${emergencyId}`)
-      .on(
-        "postgres_changes",
-        { event: "UPDATE", schema: "public", table: "tbl_emergency_req", filter: `id=eq.${emergencyId}` },
-        (payload) => {
-          const newStatus = payload.new?.status;
-          if (newStatus === "resolved") {
-            setActiveEmergency(null);
-          } else if (newStatus) {
-            setActiveEmergency((prev) =>
-              prev ? { ...prev, emergency: { ...prev.emergency, status: newStatus } } : null
-            );
-          }
-        }
-      )
-      .on(
-        "postgres_changes",
-        { event: "DELETE", schema: "public", table: "tbl_emergency_req", filter: `id=eq.${emergencyId}` },
-        () => setActiveEmergency(null)
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [activeEmergency?.emergency?.id, supabase]);
-
-  // Keep real-time GPS tracking running while resident stays on this screen
-  useEffect(() => {
-    const emergencyId = activeEmergency?.emergency?.id;
-    if (!emergencyId || isLocationBlocked || !("geolocation" in navigator)) return;
-
-    const watchId = navigator.geolocation.watchPosition(
-      async (pos) => {
-        const now = Date.now();
-        if (now - lastPingRef.current < 5000) return;
-        lastPingRef.current = now;
-
-        await supabase
-          .from("tbl_emergency_req")
-          .update({
-            current_latitude: pos.coords.latitude,
-            current_longitude: pos.coords.longitude,
-            updated_at: new Date().toISOString(),
-          })
-          .eq("id", emergencyId);
-      },
-      (err) => console.error("Dashboard GPS watch error:", err.message),
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
-    );
-
-    return () => navigator.geolocation.clearWatch(watchId);
-  }, [activeEmergency?.emergency?.id, isLocationBlocked, supabase]);
-
-  if (isVerified !== "verified" || checkingActive) {
-    return null;
-  }
+  if (isVerified !== "verified" || checkingActive) return null;
 
   if (isLocationBlocked) {
     return (
@@ -170,7 +97,7 @@ export default function ReportingPage() {
           <div className="space-y-2">
             <h2 className="text-xl font-bold text-gray-900">Location Access Needed</h2>
             <p className="text-sm text-gray-600 leading-relaxed">
-              {"You can't access the emergency dashboard right now because location permissions are turned off. Responders need your GPS location to send help immediately."}
+              {"You can't report an emergency right now because location permissions are turned off. Responders need your GPS location to send help immediately."}
             </p>
           </div>
           <div className="bg-gray-50 border border-gray-200 rounded-xl p-4 text-left space-y-2.5">
@@ -194,47 +121,6 @@ export default function ReportingPage() {
             className="w-full py-2.5 px-4 bg-gray-900 text-white text-sm font-medium rounded-xl hover:bg-gray-800 transition"
           >
             {"I've Enabled Location — Refresh"}
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  if (activeEmergency) {
-    const handleRejoinCall = async () => {
-      setRejoining(true);
-      const fresh = await getActiveEmergencyCall();
-      if (!fresh) {
-        setActiveEmergency(null);
-        setRejoining(false);
-        return;
-      }
-      router.push(`/pwa/resident/call/${fresh.roomId}?token=${encodeURIComponent(fresh.livekitToken)}`);
-    };
-
-    return (
-      <div className="min-h-screen flex items-center justify-center p-6 bg-gray-50">
-        <div className="max-w-md w-full bg-white border border-red-200 rounded-2xl shadow-sm p-6 text-center space-y-5">
-          <span className="inline-block px-3 py-1 text-xs font-bold uppercase tracking-wider rounded-full bg-red-100 text-red-700">
-            Request #{activeEmergency.emergency.id} • {activeEmergency.emergency.status}
-          </span>
-          <div className="space-y-2">
-            <h2 className="text-xl font-bold text-gray-900">Emergency Response in Progress</h2>
-            <p className="text-sm text-gray-600 leading-relaxed">
-              <strong>Please do not leave or close the app.</strong>{" "}
-              We are tracking your real-time location until your emergency is resolved.
-            </p>
-          </div>
-          <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-800 font-medium">
-            New emergency requests are disabled while this response is active.
-          </div>
-          <button
-            type="button"
-            disabled={rejoining}
-            onClick={handleRejoinCall}
-            className="w-full py-3.5 px-4 bg-[rgb(237,41,44)] hover:bg-red-700 disabled:bg-gray-400 text-white text-base font-bold rounded-xl shadow-md transition cursor-pointer"
-          >
-            {rejoining ? "Connecting to Call..." : "Rejoin Emergency Call"}
           </button>
         </div>
       </div>

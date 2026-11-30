@@ -1,7 +1,7 @@
 "use client";
 
-import { use, useCallback, useEffect, useRef, useState } from "react";
-import { useSearchParams, useRouter } from "next/navigation";
+import { use, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import Link from "next/link";
 import {
   useLocalParticipant,
   useParticipants,
@@ -10,6 +10,7 @@ import {
 import { useKrispNoiseFilter } from "@livekit/components-react/krisp";
 import { Track } from "livekit-client";
 import { createClient } from "@/utils/supabase/client";
+import { getActiveEmergencyCall } from "@/app/actions/resident";
 import CallShell from "@/components/call/call-shell";
 import type { LatLng } from "@/app/hooks/useLiveLocation";
 
@@ -22,19 +23,66 @@ interface PageProps {
   params: Promise<{ "room-id": string }>;
 }
 
+// Only used when the emergency ends. The call itself has no exit.
+function Fallback({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex min-h-screen flex-col items-center justify-center gap-6 bg-zinc-950 px-6 text-center text-white">
+      {children}
+      <Link
+        href={DASHBOARD}
+        className="w-full max-w-xs rounded-2xl bg-white px-4 py-3.5 text-center text-sm font-bold text-zinc-900"
+      >
+        Back to dashboard
+      </Link>
+    </div>
+  );
+}
+
 export default function CallPage({ params }: PageProps) {
   const { "room-id": roomId } = use(params);
-  const searchParams = useSearchParams();
-  const router = useRouter();
-  const token = searchParams.get("token");
-  const serverUrl = process.env.NEXT_PUBLIC_LIVEKIT_URL || "ws://localhost:7880";
   const [supabase] = useState(() => createClient());
-
-  // "emergency-42" -> 42
+  const serverUrl = process.env.NEXT_PUBLIC_LIVEKIT_URL || "ws://localhost:7880";
   const emergencyId = Number(roomId.replace("emergency-", ""));
+
+  const [ended, setEnded] = useState<string | null>(null);
   const latestFixRef = useRef<LatLng | null>(null);
 
-  // Saves the latest GPS fix to SQL. Only used for the durable snapshot, not live tracking.
+  // Called by the shell on Join and Rejoin. Nothing connects on page open.
+  const fetchSession = useCallback(async (): Promise<
+    { token: string; serverUrl: string } | { error: string }
+  > => {
+    const active = await getActiveEmergencyCall();
+    if (!active || active.roomId !== roomId) {
+      return { error: "This emergency is no longer active." };
+    }
+    return { token: active.livekitToken, serverUrl };
+  }, [roomId, serverUrl]);
+
+  // The call ends when the responder resolves the emergency.
+  useEffect(() => {
+    if (Number.isNaN(emergencyId)) return;
+    const channel = supabase
+      .channel(`resident-call-${emergencyId}`)
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "tbl_emergency_req", filter: `id=eq.${emergencyId}` },
+        (payload) => {
+          if (payload.new?.status === "resolved") setEnded("This emergency has been resolved.");
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "DELETE", schema: "public", table: "tbl_emergency_req", filter: `id=eq.${emergencyId}` },
+        () => setEnded("This emergency is no longer active.")
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [supabase, emergencyId]);
+
+  // Durable snapshot only. Live location goes through Realtime in the shell.
   const saveSnapshot = useCallback(async () => {
     const fix = latestFixRef.current;
     if (!fix || Number.isNaN(emergencyId)) return;
@@ -59,22 +107,13 @@ export default function CallPage({ params }: PageProps) {
     [saveSnapshot]
   );
 
-  // Saves every 60 seconds while the screen is open, even after the call ends.
   useEffect(() => {
     const timer = setInterval(saveSnapshot, SNAPSHOT_MS);
     return () => clearInterval(timer);
   }, [saveSnapshot]);
 
-  // All hooks are above this line. Early returns come after them.
-  if (!token) {
-    return (
-      <div className={`${styles.errorPage} flex h-screen items-center justify-center p-4 text-center`}>
-        <div className={`${styles.errorPanel} max-w-sm p-6 rounded-2xl`}>
-          <p className="text-red-400 font-medium">Error: No access token provided.</p>
-        </div>
-      </div>
-    );
-  }
+  // All hooks are above this line.
+  if (ended) return <Fallback>{ended}</Fallback>;
 
   return (
     <main className={`${styles.page} h-dvh font-sans antialiased overflow-hidden select-none`}>
@@ -83,11 +122,7 @@ export default function CallPage({ params }: PageProps) {
         emergencyId={emergencyId}
         roomKey={roomId}
         supabase={supabase}
-        initialToken={token}
-        initialServerUrl={serverUrl}
-        // Reuses the URL token. If it has expired, Rejoin fails until we add a resident token action.
-        fetchToken={async () => ({ token, serverUrl })}
-        onExit={() => router.replace(DASHBOARD)}
+        fetchToken={fetchSession}
         onMyFix={handleFix}
         callPanel={<ResidentCallPanel roomId={roomId} />}
       />
@@ -222,7 +257,7 @@ function ResidentCallPanel({ roomId }: { roomId: string }) {
           {micOn ? "Mute" : "Unmute"}
         </button>
 
-        {/* The shell sees the disconnect and shows the "left the call" view. No redirect. */}
+        {/* Disconnecting drops the shell to its Rejoin view. There is no redirect. */}
         <button
           onClick={() => room.disconnect()}
           className={`${styles.disconnect} w-16 h-16 rounded-full border text-white flex items-center justify-center text-xs font-bold hover:bg-rose-500 transition-all shadow-lg shadow-rose-950/40 hover:scale-105 active:scale-95`}

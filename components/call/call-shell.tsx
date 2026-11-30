@@ -24,7 +24,6 @@ const CallMap = dynamic(() => import('@/components/call/call-map'), {
   ),
 });
 
-// If we haven't heard from the other side in this long, treat them as not sharing.
 const LOCATION_STALE_MS = 10000;
 
 type TokenResult = { token: string; serverUrl: string } | { error: string };
@@ -38,16 +37,12 @@ type Props = {
   emergencyId: number;
   roomKey: string; // e.g. "emergency-42", used as tracking:<roomKey>
   supabase: SupabaseClient;
-  initialToken: string;
-  initialServerUrl: string;
-  fetchToken: () => Promise<TokenResult>; // first join and Rejoin
-  onExit: () => void; // go back to the dashboard
-  onMyFix?: (fix: LatLng) => void; // lets a page save this device's fixes
-  notesSlot?: ReactNode; // responder notes, rendered under the map
-  otherFallback?: LatLng | null; // the other pin before their live location arrives
-  callPanel?: ReactNode; // a page's own in-call panel
-  fetchRoute?: (from: LatLng, to: LatLng) => Promise<RouteResult>; // enables the route button
-  
+  fetchToken: () => Promise<TokenResult>; // called on Join and Rejoin, never on page open
+  onMyFix?: (fix: LatLng) => void;
+  notesSlot?: ReactNode;
+  otherFallback?: LatLng | null;
+  callPanel?: ReactNode;
+  fetchRoute?: (from: LatLng, to: LatLng) => Promise<RouteResult>;
 };
 
 export default function CallShell({
@@ -55,21 +50,20 @@ export default function CallShell({
   emergencyId,
   roomKey,
   supabase,
-  initialToken,
-  initialServerUrl,
   fetchToken,
-  onExit,
   onMyFix,
   notesSlot,
   otherFallback = null,
   callPanel,
   fetchRoute,
 }: Props) {
-  const [token, setToken] = useState(initialToken);
-  const [serverUrl, setServerUrl] = useState(initialServerUrl);
-  const [inCall, setInCall] = useState(true);
-  const [rejoining, setRejoining] = useState(false);
-  const [rejoinError, setRejoinError] = useState<string | null>(null);
+  const [token, setToken] = useState<string | null>(null);
+  const [serverUrl, setServerUrl] = useState<string | null>(null);
+  const [joined, setJoined] = useState(false);
+  const [everJoined, setEverJoined] = useState(false);
+  const [joining, setJoining] = useState(false);
+  const [joinError, setJoinError] = useState<string | null>(null);
+
   const [panel, setPanel] = useState<0 | 1>(0);
   const [now, setNow] = useState(() => Date.now());
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -79,8 +73,8 @@ export default function CallShell({
   const [routing, setRouting] = useState(false);
   const [routeError, setRouteError] = useState<string | null>(null);
 
-  // Location runs for as long as this screen is open, even after the call ends.
-  const { mine, theirs, theirsAt } = useLiveLocations(supabase, roomKey, role, true);
+  // Location and call status run from the moment the screen opens, joined or not.
+  const { mine, theirs, theirsAt, otherInCall } = useLiveLocations(supabase, roomKey, role, joined);
 
   useEffect(() => {
     if (mine && onMyFix) onMyFix(mine);
@@ -95,6 +89,22 @@ export default function CallShell({
 
   // The other person's pin: live location if we have it, otherwise the saved fallback.
   const destination = theirs ?? otherFallback;
+  const otherLabel = role === 'resident' ? 'Responder' : 'Resident';
+
+  const join = async () => {
+    setJoining(true);
+    setJoinError(null);
+    const res = await fetchToken();
+    setJoining(false);
+    if ('error' in res) {
+      setJoinError(res.error);
+      return;
+    }
+    setToken(res.token);
+    setServerUrl(res.serverUrl);
+    setEverJoined(true);
+    setJoined(true);
+  };
 
   const goTo = (i: 0 | 1) => {
     const el = scrollerRef.current;
@@ -108,20 +118,6 @@ export default function CallShell({
     const el = scrollerRef.current;
     if (!el || el.clientWidth === 0) return;
     setPanel(Math.round(el.scrollLeft / el.clientWidth) === 1 ? 1 : 0);
-  };
-
-  const rejoin = async () => {
-    setRejoining(true);
-    setRejoinError(null);
-    const res = await fetchToken();
-    setRejoining(false);
-    if ('error' in res) {
-      setRejoinError(res.error);
-      return;
-    }
-    setToken(res.token);
-    setServerUrl(res.serverUrl);
-    setInCall(true);
   };
 
   const requestRoute = async () => {
@@ -156,12 +152,16 @@ export default function CallShell({
 
   return (
     <LiveKitRoom
-      token={token}
-      serverUrl={serverUrl}
-      connect={inCall}
+      token={token ?? ''}
+      serverUrl={serverUrl ?? ''}
+      connect={joined}
       audio
       video={false}
-      onDisconnected={() => setInCall(false)}
+      // Dropped out of the call. Show Rejoin, never a dead end.
+      onDisconnected={() => {
+        setJoined(false);
+        setToken(null);
+      }}
       className="flex h-dvh flex-col bg-gradient-to-b from-slate-900 to-slate-800 text-white"
     >
       <RoomAudioRenderer />
@@ -182,14 +182,18 @@ export default function CallShell({
         className="flex flex-1 snap-x snap-mandatory overflow-x-auto overflow-y-hidden"
       >
         <section className="w-full shrink-0 snap-start overflow-y-auto">
-          {inCall ? (
+          {joined ? (
             callPanel ?? <DefaultCallPanel role={role} otherLocating={otherLocating} />
           ) : (
-            <LeftCallView
-              rejoining={rejoining}
-              rejoinError={rejoinError}
-              onRejoin={rejoin}
-              onExit={onExit}
+            <JoinView
+              joining={joining}
+              joinError={joinError}
+              everJoined={everJoined}
+              onJoin={join}
+              otherLabel={otherLabel}
+              otherInCall={otherInCall}
+              otherLocating={otherLocating}
+              myLocating={mine !== null}
             />
           )}
         </section>
@@ -236,40 +240,55 @@ function TabButton({
   );
 }
 
-function LeftCallView({
-  rejoining,
-  rejoinError,
-  onRejoin,
-  onExit,
+/** Shown whenever this device is not in the LiveKit call. Shows status and the Join or Rejoin button. */
+function JoinView({
+  joining,
+  joinError,
+  everJoined,
+  onJoin,
+  otherLabel,
+  otherInCall,
+  otherLocating,
+  myLocating,
 }: {
-  rejoining: boolean;
-  rejoinError: string | null;
-  onRejoin: () => void;
-  onExit: () => void;
+  joining: boolean;
+  joinError: string | null;
+  everJoined: boolean;
+  onJoin: () => void;
+  otherLabel: string;
+  otherInCall: boolean;
+  otherLocating: boolean;
+  myLocating: boolean;
 }) {
   return (
     <div className="flex min-h-full flex-col items-center justify-center gap-5 px-6 py-10 text-center">
-      <p className="text-xs font-bold uppercase tracking-widest text-amber-300">Not in call</p>
-      <h2 className="text-xl font-bold">You have left the call</h2>
+      <p className="text-xs font-bold uppercase tracking-widest text-amber-300">
+        {everJoined ? 'Disconnected' : 'Not connected'}
+      </p>
+      <h2 className="text-xl font-bold">
+        {everJoined ? 'You are no longer on the call' : 'Join the call'}
+      </h2>
       <p className="max-w-xs text-sm text-slate-300">
-        Please keep this screen open. We are still sharing your location for this emergency.
+        Keep this screen open. Your location keeps sharing while it stays open.
       </p>
 
-      <button
-        onClick={onRejoin}
-        disabled={rejoining}
-        className="w-full max-w-xs rounded-2xl bg-white px-4 py-3.5 text-sm font-bold text-slate-900 disabled:opacity-60"
-      >
-        {rejoining ? 'Rejoining…' : 'Rejoin call'}
-      </button>
-      {rejoinError && <p className="text-xs text-red-300">{rejoinError}</p>}
+      <div className="flex flex-wrap justify-center gap-2 text-xs">
+        <Chip ok={otherInCall} label={otherInCall ? `${otherLabel} in call` : `${otherLabel} not in call`} />
+        <Chip
+          ok={otherLocating}
+          label={otherLocating ? `${otherLabel} location live` : `${otherLabel} location stale`}
+        />
+        <Chip ok={myLocating} label={myLocating ? 'Your GPS live' : 'Your GPS waiting'} />
+      </div>
 
       <button
-        onClick={onExit}
-        className="w-full max-w-xs rounded-2xl border border-slate-600 px-4 py-3.5 text-sm font-bold text-slate-200"
+        onClick={onJoin}
+        disabled={joining}
+        className="w-full max-w-xs rounded-2xl bg-white px-4 py-3.5 text-sm font-bold text-slate-900 disabled:opacity-60"
       >
-        Leave screen
+        {joining ? 'Connecting…' : everJoined ? 'Rejoin call' : 'Join call'}
       </button>
+      {joinError && <p className="text-xs text-red-300">{joinError}</p>}
     </div>
   );
 }
@@ -293,7 +312,10 @@ function DefaultCallPanel({ role, otherLocating }: { role: Role; otherLocating: 
 
       <div className="flex gap-2 text-xs">
         <Chip ok={otherInCall} label={otherInCall ? `${otherLabel} in call` : `${otherLabel} not in call`} />
-        <Chip ok={otherLocating} label={otherLocating ? `${otherLabel} location live` : `${otherLabel} location stale`} />
+        <Chip
+          ok={otherLocating}
+          label={otherLocating ? `${otherLabel} location live` : `${otherLabel} location stale`}
+        />
       </div>
 
       <div className="flex gap-4">

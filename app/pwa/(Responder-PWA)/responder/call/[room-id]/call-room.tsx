@@ -1,18 +1,21 @@
 'use client';
 
-// app/pwa/(Responder-PWA)/responder/call/[room-id]/call-room.tsx
-
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/utils/supabase/client';
-import { getResponderCallToken, resolveEmergency, getRouteToResident } from '@/app/actions/responder';  
+import {
+  getResponderCallToken,
+  getRouteToResident,
+  resolveEmergency,
+} from '@/app/actions/responder';
 import CallShell from '@/components/call/call-shell';
 import NotesPanel from '@/components/call/notes-panel';
 import type { LatLng } from '@/app/hooks/useLiveLocation';
 
 const DASHBOARD = '/pwa/responder/dashboard';
 
+// Only used when the emergency ends. The call itself has no exit.
 function Fallback({ children }: { children: ReactNode }) {
   return (
     <div className="flex min-h-screen flex-col items-center justify-center gap-6 bg-slate-900 px-6 text-center text-white">
@@ -31,14 +34,10 @@ export default function CallRoom({ emergencyId }: { emergencyId: number }) {
   const router = useRouter();
   const [supabase] = useState(() => createClient());
 
-  const [session, setSession] = useState<{ token: string; serverUrl: string } | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [ended, setEnded] = useState<string | null>(null);
   const [coords, setCoords] = useState<LatLng | null>(null);
 
-  const leave = () => router.replace(DASHBOARD);
-
-  // Used for the first join and for Rejoin. The server still verifies assignment and 'resolving'.
+  // Called by the shell on Join and Rejoin. Nothing connects on page open.
   const fetchToken = useCallback(async () => {
     const res = await getResponderCallToken(emergencyId);
     return res.success
@@ -53,23 +52,7 @@ export default function CallRoom({ emergencyId }: { emergencyId: number }) {
     return res;
   };
 
-  // Mint the first token.
-  useEffect(() => {
-    let cancelled = false;
-    getResponderCallToken(emergencyId).then((res) => {
-      if (cancelled) return;
-      if (res.success) {
-        setSession({ token: res.token, serverUrl: res.serverUrl });
-      } else {
-        setError(res.error);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [emergencyId]);
-
-  // Resident's last saved location from SQL, used as a fallback for their pin.
+  // Resident's last saved location, used as a fallback for their pin.
   // End the view if the emergency leaves 'resolving'.
   useEffect(() => {
     let cancelled = false;
@@ -108,15 +91,7 @@ export default function CallRoom({ emergencyId }: { emergencyId: number }) {
     };
   }, [supabase, emergencyId]);
 
-  if (ended || error) return <Fallback>{ended ?? error}</Fallback>;
-
-  if (!session) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-900 text-sm text-slate-300">
-        Preparing call…
-      </div>
-    );
-  }
+  if (ended) return <Fallback>{ended}</Fallback>;
 
   return (
     <CallShell
@@ -124,13 +99,10 @@ export default function CallRoom({ emergencyId }: { emergencyId: number }) {
       emergencyId={emergencyId}
       roomKey={`emergency-${emergencyId}`}
       supabase={supabase}
-      initialToken={session.token}
-      initialServerUrl={session.serverUrl}
       fetchToken={fetchToken}
-      onExit={leave}
       otherFallback={coords}
-      notesSlot={<NotesPanel emergencyId={emergencyId} onResolve={handleResolve} />}
       fetchRoute={(from, to) => getRouteToResident(emergencyId, from, to)}
+      notesSlot={<NotesPanel emergencyId={emergencyId} onResolve={handleResolve} />}
     />
-  );  
+  );
 }
