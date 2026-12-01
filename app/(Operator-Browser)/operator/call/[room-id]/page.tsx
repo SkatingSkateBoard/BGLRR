@@ -9,20 +9,16 @@ import {
   useLocalParticipant,
   useRoomContext,
 } from "@livekit/components-react";
-import { createClient } from "@/utils/supabase/client";
 import {
-  endLiveKitRoom,
-  finalizeValidEmergency,
+  notifyResponder,
+  processCallRecording,
+  closeEmergencyRoom,
   discardFalseAlarm,
 } from "@/app/actions/livekit";
 import { useCallRecorder } from "@/app/hooks/useCallRecorder";
 import { useKrispNoiseFilter } from "@livekit/components-react/krisp";
 import { Track } from "livekit-client";
 import {
-  CheckCircle2,
-  Trash2,
-  FileText,
-  Loader2,
   ShieldAlert,
   Mic,
   MicOff,
@@ -32,7 +28,11 @@ import {
   Sparkles,
   Clock,
   MapPin,
+  BellRing,
+  Trash2,
 } from "lucide-react";
+
+type BusyAction = "notify" | "false" | "leave" | "close" | null;
 
 function MapPlaceholder() {
   return (
@@ -65,22 +65,6 @@ export default function OperatorCallPage({
   const token = searchParams.get("token");
   const serverUrl = process.env.NEXT_PUBLIC_LIVEKIT_URL || "ws://localhost:7880";
 
-  const [postCall, setPostCall] = useState<{
-    requestId: number;
-    storagePath: string | null;
-    durationSec: number;
-  } | null>(null);
-
-  if (postCall) {
-    return (
-      <PostCallDispositionScreen
-        requestId={postCall.requestId}
-        storagePath={postCall.storagePath}
-        durationSec={postCall.durationSec}
-      />
-    );
-  }
-
   if (!token) {
     return (
       <div className="flex h-screen items-center justify-center bg-slate-50 p-4">
@@ -104,38 +88,26 @@ export default function OperatorCallPage({
         token={token}
         serverUrl={serverUrl}
         connectOptions={{ autoSubscribe: true }}
-        onDisconnected={() => {
-          if (!postCall) router.push("/operator/dashboard");
-        }}
+        onDisconnected={() => router.push("/operator/dashboard")}
       >
-        <OperatorCallInterface
-          roomId={roomId}
-          onCallEnded={(data) => setPostCall(data)}
-        />
+        <OperatorCallInterface roomId={roomId} />
         <RoomAudioRenderer />
       </LiveKitRoom>
     </main>
   );
 }
-function OperatorCallInterface({
-  roomId,
-  onCallEnded,
-}: {
-  roomId: string;
-  onCallEnded: (data: {
-    requestId: number;
-    storagePath: string | null;
-    durationSec: number;
-  }) => void;
-}) {
+
+function OperatorCallInterface({ roomId }: { roomId: string }) {
   const requestId = parseInt(roomId.split("-").at(1) ?? "0", 10);
 
   const participants = useParticipants();
   const room = useRoomContext();
   const { localParticipant, isMicrophoneEnabled } = useLocalParticipant();
   const [time, setTime] = useState(0);
-  const [ending, setEnding] = useState(false);
-  const { start, stopAndUpload } = useCallRecorder(room, requestId);
+  const [busy, setBusy] = useState<BusyAction>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notified, setNotified] = useState(false);
+  const { start, stopSession, finalize, clear } = useCallRecorder(room, requestId);
 
   const micTrack = localParticipant?.getTrackPublication(Track.Source.Microphone);
   const { isNoiseFilterEnabled, setNoiseFilterEnabled, isNoiseFilterPending } =
@@ -149,6 +121,7 @@ function OperatorCallInterface({
     }
   }, [micTrack, isNoiseFilterEnabled, isNoiseFilterPending, setNoiseFilterEnabled]);
 
+  // Every join starts a new recording session. Earlier sessions are kept in IndexedDB.
   useEffect(() => {
     if (room?.state === "connected") start();
   }, [room?.state, start]);
@@ -181,35 +154,80 @@ function OperatorCallInterface({
     await localParticipant.setMicrophoneEnabled(isMuted);
   };
 
-  const handleTerminate = async () => {
-    if (ending) return;
-    setEnding(true);
+  // Leave without finalizing. Audio stays in IndexedDB until Notify or False Alarm.
+  const handleLeave = async () => {
+    if (busy) return;
+    setBusy("leave");
+    await stopSession();
+    await room.disconnect();
+  };
+
+  const handleNotify = async () => {
+    if (busy) return;
+    setBusy("notify");
+    setError(null);
     try {
-      const uploadedStoragePath = await stopAndUpload();
-      console.log(
-        "Uploaded file path string captured on frontend:",
-        uploadedStoragePath
-      );
+      const storagePath = await finalize();
 
-      onCallEnded({
-        requestId,
-        storagePath: (uploadedStoragePath as string) ?? null,
-        durationSec: time,
-      });
+      const res = await notifyResponder(requestId);
+      if (!res.success) throw new Error(res.error ?? "Notify failed");
 
-      await endLiveKitRoom(requestId, uploadedStoragePath as string);
-      if (room) {
-        await room.disconnect();
-      }
+      if (storagePath) await processCallRecording(requestId, storagePath);
+
+      await clear().catch((e) => console.error("Local cleanup failed:", e));
+
+      // Operator stays on the call. Resident is still connected.
+      setNotified(true);
+      setBusy(null);
     } catch (err) {
-      console.error("Failed to execute clean call termination sequence:", err);
-      onCallEnded({
-        requestId,
-        storagePath: null,
-        durationSec: time,
-      });
+      console.error("Notify responder failed:", err);
+      setError(
+        "Could not send the notification. The recording is still saved on this device. Please try again."
+      );
+      setBusy(null);
+      start();
     }
   };
+
+  const handleCloseEmergency = async () => {
+    if (busy) return;
+    if (!window.confirm("Close this emergency and disconnect the resident?")) return;
+    setBusy("close");
+    setError(null);
+    try {
+      await stopSession();
+      await closeEmergencyRoom(requestId);
+      await room.disconnect();
+    } catch (err) {
+      console.error("Close emergency failed:", err);
+      setError("Could not close the emergency. Please try again.");
+      setBusy(null);
+    }
+  };
+
+  const handleFalseAlarm = async () => {
+    if (busy) return;
+    if (
+      !window.confirm(
+        "Mark this call as a prank / false alarm? This deletes the request and its recording."
+      )
+    )
+      return;
+    setBusy("false");
+    setError(null);
+    try {
+      await stopSession();
+      await discardFalseAlarm(requestId, null);
+      await clear().catch((e) => console.error("Local cleanup failed:", e));
+      await room.disconnect();
+    } catch (err) {
+      console.error("False alarm failed:", err);
+      setError("Could not mark this as a false alarm. Please try again.");
+      setBusy(null);
+      start();
+    }
+  };
+
   return (
     <div className="flex flex-col min-h-screen max-w-5xl mx-auto p-6 md:p-10 justify-between gap-6">
       {/* Top Dispatch Header */}
@@ -234,7 +252,7 @@ function OperatorCallInterface({
           </div>
         </div>
 
-        {/* Right Status Pill + Quick Disconnect */}
+        {/* Right Status Pill + Leave */}
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-3 px-4 py-2 rounded-xl border border-slate-200 bg-slate-50">
             <span
@@ -256,9 +274,9 @@ function OperatorCallInterface({
           </div>
 
           <button
-            onClick={handleTerminate}
-            disabled={ending}
-            title="End Call & Proceed to Post-Call Notes"
+            onClick={handleLeave}
+            disabled={!!busy}
+            title="Leave Call (recording is kept until you notify or mark it)"
             className="flex items-center justify-center p-2.5 rounded-xl border border-red-200 bg-red-50 text-red-600 hover:bg-red-100 transition-colors duration-150 cursor-pointer shadow-xs disabled:opacity-50"
           >
             <PhoneOff className="w-5 h-5" />
@@ -355,236 +373,61 @@ function OperatorCallInterface({
       </div>
 
       {/* Bottom Controls Footer */}
-      <footer className="flex flex-wrap justify-center gap-4 pt-5 border-t border-slate-200/80 w-full">
-        <button
-          onClick={toggleMute}
-          aria-pressed={isMuted}
-          className={
-            "flex items-center gap-2.5 px-6 py-3 rounded-xl border text-sm font-semibold shadow-xs transition-colors cursor-pointer " +
-            (isMuted
-              ? "bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100"
-              : "bg-white border-slate-200 text-slate-700 hover:bg-slate-100")
-          }
-        >
-          {isMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-          {isMuted ? "Unmute Mic" : "Mute Mic"}
-        </button>
-
-        <button
-          onClick={handleTerminate}
-          disabled={ending}
-          className="flex items-center gap-2.5 px-7 py-3 rounded-xl border border-red-600 bg-red-600 text-white hover:bg-red-700 text-sm font-semibold shadow-sm transition-colors cursor-pointer disabled:opacity-50"
-        >
-          <PhoneOff className="w-4 h-4" />
-          {ending ? "Saving Call & Loading Notes..." : "Disconnect Call"}
-        </button>
-      </footer>
-    </div>
-  );
-}
-function PostCallDispositionScreen({
-  requestId,
-  storagePath,
-  durationSec,
-}: {
-  requestId: number;
-  storagePath: string | null;
-  durationSec: number;
-}) {
-  const supabase = createClient();
-  const router = useRouter();
-
-  const [disposition, setDisposition] = useState<"VERIFIED" | "FALSE_ALARM">(
-    "VERIFIED"
-  );
-  const [notes, setNotes] = useState("");
-  const [officerName, setOfficerName] = useState("");
-  const [aiSummary, setAiSummary] = useState<string>("Generating AI summary...");
-  const [submitting, setSubmitting] = useState(false);
-
-  useEffect(() => {
-    supabase.auth.getUser().then(({ data }) => {
-      if (data?.user?.email && !officerName) {
-        setOfficerName(data.user.email);
-      }
-    });
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    const interval = setInterval(async () => {
-      const { data } = await supabase
-        .from("tbl_emergency_result")
-        .select("summary")
-        .eq("emergency_req_id", requestId)
-        .maybeSingle();
-
-      if (active && data?.summary && data.summary !== "Generating summary...") {
-        setAiSummary(data.summary);
-        clearInterval(interval);
-      }
-    }, 2000);
-
-    return () => {
-      active = false;
-      clearInterval(interval);
-    };
-  }, [requestId]);
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (submitting) return;
-    setSubmitting(true);
-
-    if (disposition === "FALSE_ALARM") {
-      await discardFalseAlarm(requestId, storagePath);
-    } else {
-      await finalizeValidEmergency(requestId, notes);
-    }
-
-    router.push("/operator/dashboard");
-  };
-
-  const mins = Math.floor(durationSec / 60).toString().padStart(2, "0");
-  const secs = (durationSec % 60).toString().padStart(2, "0");
-
-  return (
-    <div className="min-h-screen bg-slate-50 text-slate-800 flex items-center justify-center p-6">
-      <form
-        onSubmit={handleSubmit}
-        className="w-full max-w-2xl bg-white border border-slate-200/90 rounded-2xl shadow-sm p-6 md:p-8 space-y-6"
-      >
-        <div className="border-b border-slate-100 pb-4 flex items-center justify-between">
-          <div>
-            <div className="flex items-center gap-1.5 text-indigo-900 text-xs font-bold uppercase tracking-wider">
-              <ShieldAlert className="w-4 h-4" />
-              Post-Call Triage & Disposition
-            </div>
-            <h1 className="text-xl font-bold text-slate-900 mt-1">
-              Emergency Request #{requestId} Ended
-            </h1>
-          </div>
-          <span className="text-xs font-mono font-semibold bg-indigo-50 text-indigo-900 border border-indigo-100 px-3 py-1.5 rounded-lg">
-            Call Duration: {mins}:{secs}
-          </span>
-        </div>
-
-        <div className="space-y-2">
-          <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-indigo-900">
-            <span className="inline-flex items-center gap-1.5">
-              <FileText className="w-3.5 h-3.5" />
-              AI Incident Summary Preview
-            </span>
-            {aiSummary === "Generating AI summary..." && (
-              <span className="inline-flex items-center gap-1 text-slate-400 font-normal normal-case">
-                <Loader2 className="w-3 h-3 animate-spin" /> Transcribing & summarizing...
-              </span>
-            )}
-          </div>
-          <pre className="bg-slate-50 border border-slate-200/80 rounded-xl p-4 text-xs text-slate-700 whitespace-pre-wrap font-sans leading-relaxed">
-            {aiSummary}
-          </pre>
-        </div>
-
-        <div className="space-y-2">
-          <label className="block text-xs font-bold uppercase tracking-wider text-slate-500">
-            Call Classification
-          </label>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <button
-              type="button"
-              onClick={() => setDisposition("VERIFIED")}
-              className={
-                "p-4 rounded-xl border text-left transition-all cursor-pointer " +
-                (disposition === "VERIFIED"
-                  ? "border-indigo-900 bg-indigo-50/70 ring-1 ring-indigo-900"
-                  : "border-slate-200 hover:bg-slate-50")
-              }
-            >
-              <div className="flex items-center gap-2 font-bold text-sm text-indigo-950">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                Verified Emergency
-              </div>
-              <p className="text-xs text-slate-500 mt-1">
-                Legitimate incident. Save responder notes and log to History.
-              </p>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setDisposition("FALSE_ALARM")}
-              className={
-                "p-4 rounded-xl border text-left transition-all cursor-pointer " +
-                (disposition === "FALSE_ALARM"
-                  ? "border-red-600 bg-red-50/70 ring-1 ring-red-600"
-                  : "border-slate-200 hover:bg-slate-50")
-              }
-            >
-              <div className="flex items-center gap-2 font-bold text-sm text-red-700">
-                <Trash2 className="w-4 h-4 text-red-600" />
-                Prank / False Alarm
-              </div>
-              <p className="text-xs text-slate-500 mt-1">
-                Troll call or accidental dial. Deletes this request & recording.
-              </p>
-            </button>
-          </div>
-        </div>
-
-        {disposition === "VERIFIED" ? (
-          <div className="space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Handled / Resolved By (Officer Name)
-              </label>
-              <input
-                type="text"
-                required
-                value={officerName}
-                onChange={(e) => setOfficerName(e.target.value)}
-                placeholder="e.g., BPSO Officer R. Santos"
-                className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2 text-sm text-slate-800 focus:outline-none focus:border-indigo-700 focus:bg-white"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Responder / Blotter Notes
-              </label>
-              <textarea
-                rows={3}
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Enter dispatched units, actions taken, or resolution remarks..."
-                className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2 text-sm text-slate-800 focus:outline-none focus:border-indigo-700 focus:bg-white"
-              />
-            </div>
-          </div>
-        ) : (
-          <div className="bg-red-50 border border-red-200 rounded-xl p-3.5 text-xs text-red-700">
-            Warning: Submitting as <strong>Prank / False Alarm</strong> will permanently delete Emergency Request #{requestId}, its transcript, and its audio recording.
-          </div>
-        )}
-
-        <div className="pt-2 flex justify-end">
+      <footer className="flex flex-col items-center gap-3 pt-5 border-t border-slate-200/80 w-full">
+        <div className="flex flex-wrap justify-center gap-4 w-full">
           <button
-            type="submit"
-            disabled={submitting}
+            onClick={toggleMute}
+            disabled={!!busy}
+            aria-pressed={isMuted}
             className={
-              "px-6 py-2.5 rounded-xl text-sm font-semibold text-white transition-colors cursor-pointer disabled:opacity-50 " +
-              (disposition === "FALSE_ALARM"
-                ? "bg-red-600 hover:bg-red-700"
-                : "bg-indigo-900 hover:bg-indigo-950")
+              "flex items-center gap-2.5 px-6 py-3 rounded-xl border text-sm font-semibold shadow-xs transition-colors cursor-pointer disabled:opacity-50 " +
+              (isMuted
+                ? "bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100"
+                : "bg-white border-slate-200 text-slate-700 hover:bg-slate-100")
             }
           >
-            {submitting
-              ? "Processing..."
-              : disposition === "FALSE_ALARM"
-              ? "Delete False Alarm Request"
-              : "Save Notes & Complete Log"}
+            {isMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+            {isMuted ? "Unmute Mic" : "Mute Mic"}
           </button>
+
+          <button
+            onClick={handleFalseAlarm}
+            disabled={!!busy}
+            className="flex items-center gap-2.5 px-6 py-3 rounded-xl border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 text-sm font-semibold shadow-xs transition-colors cursor-pointer disabled:opacity-50"
+          >
+            <Trash2 className="w-4 h-4" />
+            {busy === "false" ? "Marking..." : "False Alarm / Prank"}
+          </button>
+
+          <button
+            onClick={handleNotify}
+            disabled={!!busy || notified}
+            className="flex items-center gap-2.5 px-7 py-3 rounded-xl border border-indigo-900 bg-indigo-900 text-white hover:bg-indigo-950 text-sm font-semibold shadow-sm transition-colors cursor-pointer disabled:opacity-50"
+          >
+            <BellRing className="w-4 h-4" />
+            {notified
+              ? "Responders Notified"
+              : busy === "notify"
+              ? "Notifying Responder..."
+              : "Notify Responder"}
+          </button>
+
+          {notified && (
+            <button
+              onClick={handleCloseEmergency}
+              disabled={!!busy}
+              className="flex items-center gap-2.5 px-6 py-3 rounded-xl border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 text-sm font-semibold shadow-xs transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <PhoneOff className="w-4 h-4" />
+              {busy === "close" ? "Closing..." : "Close Emergency"}
+            </button>
+          )}
         </div>
-      </form>
+
+        {error && (
+          <p className="text-xs text-red-600 text-center max-w-md">{error}</p>
+        )}
+      </footer>
     </div>
   );
 }

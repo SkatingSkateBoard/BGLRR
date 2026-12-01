@@ -3,6 +3,8 @@
 import { useRef, useCallback } from "react";
 import { Room, RoomEvent, RemoteTrack, Track } from "livekit-client";
 import { createClient } from "@/utils/supabase/client";
+import { saveChunk, loadSessions, deleteRows } from "@/utils/audio/recording-storage";
+import { stitchToWav } from "@/utils/audio/stitch-audio";
 
 export function useCallRecorder(room: Room | undefined, requestId: number) {
   const ctxRef = useRef<AudioContext | null>(null);
@@ -10,10 +12,11 @@ export function useCallRecorder(room: Room | undefined, requestId: number) {
   const mergerRef = useRef<ChannelMergerNode | null>(null);
   const sourcesRef = useRef<MediaStreamAudioSourceNode[]>([]);
   const recorderRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
   const addedRef = useRef<Set<string>>(new Set());
   const mimeRef = useRef("audio/webm");
   const cleanupRef = useRef<(() => void) | null>(null);
+  // Every IndexedDB write is chained here so stop and finalize can wait for them
+  const pendingWritesRef = useRef<Promise<void>>(Promise.resolve());
 
   // Connects track into a specific channel (0 = Left/Operator, 1 = Right/Resident)
   const addTrack = useCallback((mst: MediaStreamTrack, channelIndex: number) => {
@@ -32,6 +35,7 @@ export function useCallRecorder(room: Room | undefined, requestId: number) {
     }
   }, []);
 
+  // Starts a new recording session. Each join creates one session.
   const start = useCallback(async () => {
     if (!room || recorderRef.current) return;
 
@@ -94,33 +98,42 @@ export function useCallRecorder(room: Room | undefined, requestId: number) {
       mimeRef.current = "audio/mp4";
     }
 
+    // Session identity lives in closure so late chunks always land in the right session
+    const sessionStart = Date.now();
+    let seq = 0;
+    const mime = mimeRef.current;
+
     // 64kbps gives 32kbps per channel so Tagalog consonants stay crisp
-    const recorder = new MediaRecorder(destRef.current.stream, {
-      mimeType: mimeRef.current,
+    const recorder = new MediaRecorder(dest.stream, {
+      mimeType: mime,
       audioBitsPerSecond: 64000,
     });
 
     recorder.ondataavailable = (e) => {
-      if (e.data && e.data.size > 0) chunksRef.current.push(e.data);
+      if (!e.data || e.data.size === 0) return;
+      const row = { requestId, sessionStart, seq: ++seq, blob: e.data, mime };
+      pendingWritesRef.current = pendingWritesRef.current
+        .then(() => saveChunk(row))
+        .catch((err) => console.error("Chunk save failed:", err));
     };
 
     recorder.start(5000);
     recorderRef.current = recorder;
-  }, [room, addTrack]);
+  }, [room, addTrack, requestId]);
 
-  const stopAndUpload = useCallback(async () => {
+  // Stops the current session and makes sure every chunk is in IndexedDB.
+  // Does not upload anything.
+  const stopSession = useCallback(async () => {
     const recorder = recorderRef.current;
-    if (!recorder || recorder.state === "inactive") return null;
-
-    await new Promise<void>((resolve) => {
-      recorder.onstop = () => resolve();
-      if (recorder.state === "recording") {
-        recorder.requestData(); // Flush final audio buffer before stopping
-      }
-      recorder.stop();
-    });
-
+    if (recorder && recorder.state !== "inactive") {
+      await new Promise<void>((resolve) => {
+        recorder.onstop = () => resolve();
+        if (recorder.state === "recording") recorder.requestData(); // Flush final buffer
+        recorder.stop();
+      });
+    }
     recorderRef.current = null;
+
     cleanupRef.current?.();
     cleanupRef.current = null;
     addedRef.current.clear();
@@ -128,29 +141,41 @@ export function useCallRecorder(room: Room | undefined, requestId: number) {
     sourcesRef.current.forEach((s) => s.disconnect());
     sourcesRef.current = [];
 
-    await ctxRef.current?.close();
-    ctxRef.current = null;
-    mergerRef.current = null;
-
-    const ext = mimeRef.current.startsWith("audio/mp4") ? "m4a" : "webm";
-    const blob = new Blob(chunksRef.current, { type: mimeRef.current });
-    chunksRef.current = [];
-    if (blob.size === 0) return null;
-
-    const path = `request-${requestId}/${Date.now()}.${ext}`;
-    const supabase = createClient();
-
-    const { error } = await supabase.storage
-      .from("call-recordings")
-      .upload(path, blob, { contentType: mimeRef.current });
-
-    if (error) {
-      console.error("Recording upload failed:", error);
-      return null;
+    if (ctxRef.current) {
+      await ctxRef.current.close().catch(() => {});
+      ctxRef.current = null;
     }
+    mergerRef.current = null;
+    destRef.current = null;
 
+    await pendingWritesRef.current;
+  }, []);
+
+  // Stops recording, stitches every saved session into one WAV, uploads it,
+  // and returns the storage path. Chunks stay in IndexedDB until clear() is called,
+  // so a failed notify can be retried.
+  const finalize = useCallback(async (): Promise<string | null> => {
+    await stopSession();
+
+    const { sessions } = await loadSessions(requestId);
+    if (sessions.length === 0) return null;
+
+    const wav = await stitchToWav(sessions); // throws if nothing decodes
+
+    const path = `request-${requestId}/${Date.now()}.wav`;
+    const { error } = await createClient()
+      .storage.from("call-recordings")
+      .upload(path, wav, { contentType: "audio/wav" });
+
+    if (error) throw error;
     return path;
+  }, [requestId, stopSession]);
+
+  // Removes this request's local chunks after the upload and notify have succeeded
+  const clear = useCallback(async () => {
+    const { ids } = await loadSessions(requestId);
+    if (ids.length > 0) await deleteRows(ids);
   }, [requestId]);
 
-  return { start, stopAndUpload };
+  return { start, stopSession, finalize, clear };
 }
