@@ -4,14 +4,14 @@ import React, { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { createEmergencyRequest, attachEmergencyPhoto } from "@/app/actions/resident";
 import { logout } from "@/app/actions/auth";
-import {createClient} from "@/utils/supabase/client";
+import { createClient } from "@/utils/supabase/client";
 
 
 export interface EmergencyCategory {
   id: string;
   tone: "fire" | "disaster" | "crime" | "medical" | "missing" | "blotter";
   label: React.ReactNode;
-  icon: (cutColorClass: string) => React.ReactNode; 
+  icon: (cutColorClass: string) => React.ReactNode;
 }
 
 const toneStyles: Record<
@@ -81,6 +81,7 @@ const toneStyles: Record<
     cutClass: "fill-[#c98a0a] stroke-[#c98a0a]",
   },
 };
+
 const categories: EmergencyCategory[] = [
   {
     id: "fire",
@@ -153,6 +154,7 @@ const categories: EmergencyCategory[] = [
     ),
   },
 ];
+
 export default function ReportingDashboard() {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -170,10 +172,8 @@ export default function ReportingDashboard() {
   const [capturedPhoto, setCapturedPhoto] = useState<string | null>(null);
   const [isPopupOpen, setIsPopupOpen] = useState(false);
 
-  // Actual File 
-
+  // Actual File
   const [file, setFile] = useState<File | null>(null);
-
 
   const getPosition = (options?: PositionOptions): Promise<GeolocationPosition> => {
     return new Promise((resolve, reject) => {
@@ -194,8 +194,6 @@ export default function ReportingDashboard() {
     };
   };
 
-
-
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
@@ -206,28 +204,28 @@ export default function ReportingDashboard() {
     return () => document.removeEventListener("click", handleClickOutside);
   }, []);
 
-  // 1. Core Category Event Handler (Maintains strict original function signature)
+  // 1. Core Category Event Handler
   const handleCategoryClick = async (category: string) => {
     setChosenCategory(category);
     if (fileInputRef.current) {
-      fileInputRef.current.value = ""; 
+      fileInputRef.current.value = "";
       fileInputRef.current.click(); // Triggers device native system capture sheet intent
     }
   };
 
   // Convert raw media selector events to UI Base64 preview components
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const selected = e.target.files?.[0];
+    if (!selected) return;
 
-    setFile(file);
+    setFile(selected);
 
     const reader = new FileReader();
     reader.onloadend = () => {
       setCapturedPhoto(reader.result as string);
-      setIsPopupOpen(true); 
+      setIsPopupOpen(true);
     };
-    reader.readAsDataURL(file);
+    reader.readAsDataURL(selected);
   };
 
   const handleRetake = () => {
@@ -239,7 +237,7 @@ export default function ReportingDashboard() {
   };
 
   // 2. Form Submission Management
-   const handleFinalSubmit = async (e: React.FormEvent) => {
+  const handleFinalSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmitting || !chosenCategory) return;
 
@@ -247,7 +245,7 @@ export default function ReportingDashboard() {
     setReportError(null);
 
     try {
-      const coords = await fetchCoordinates(); // Fetch current coordinates before submission
+      const coords = await fetchCoordinates();
       const result = await createEmergencyRequest(chosenCategory, coords, description);
 
       if (!result.success) {
@@ -256,7 +254,7 @@ export default function ReportingDashboard() {
         return;
       }
 
-      // Use `file` (the actual File object) for uploading, NOT `capturedPhoto`
+      // Upload the photo using the File object, not the base64 preview
       if (result.isNewRequest && file && file.size > 0 && result.emergencyId && result.residentId) {
         const supabase = createClient();
         const fileExt = file.name.split(".").pop() || "jpg";
@@ -276,13 +274,21 @@ export default function ReportingDashboard() {
         }
       }
 
+      // Tell the call page to connect on arrival, so the resident is in the call immediately.
+      // One-shot: the call page clears this flag when it reads it.
+      if (result.emergencyId) {
+        try {
+          localStorage.setItem(`resident-call-${result.emergencyId}`, "autojoin");
+        } catch {}
+      }
+
       router.push(`/pwa/resident/call/${result.roomId}?token=${result.livekitToken}`);
     } catch (error) {
       console.error("Failed to create emergency request:", error);
       setReportError(
         error instanceof Error
           ? error.message
-          : "Could not submit your report. Please try again.",
+          : "Could not submit your report. Please try again."
       );
       setIsSubmitting(false);
     }
@@ -290,18 +296,19 @@ export default function ReportingDashboard() {
 
   const handleLogout = async () => {
     setIsMenuOpen(false);
-    await logout('resident');
+    await logout("resident");
   };
+
   return (
     <div className="h-dvh overflow-y-auto overscroll-contain flex justify-center text-[#0a0a0a] bg-white motion-reduce:transition-none relative">
       <div className="w-full max-w-105 min-h-max px-[1.4rem] pb-8 flex flex-col relative">
-        
-        {/* 💡 Native HTML Media Capture Hook Node */}
+
+        {/* Native HTML Media Capture Hook Node */}
         <input
           type="file"
           ref={fileInputRef}
           accept="image/*"
-          capture="environment" 
+          capture="environment"
           className="hidden"
           onChange={handleFileChange}
         />
@@ -371,7 +378,8 @@ export default function ReportingDashboard() {
                 setIsMenuOpen(false);
                 router.push("/pwa/resident/blotter");
               }}
-            >Blotter Report
+            >
+              Blotter Report
             </button>
             <button
               type="button"
@@ -436,7 +444,7 @@ export default function ReportingDashboard() {
                       {cat.icon(currentTone.cutClass)}
                     </span>
                   </span>
-                  
+
                   <span className="text-[1.3rem] leading-[1.1] font-extrabold text-center text-[#0a0a0a]">
                     {cat.label}
                   </span>
@@ -453,7 +461,7 @@ export default function ReportingDashboard() {
         {/* SLIDING BOTTOM FORM SHEET POPUP */}
         {isPopupOpen && (
           <div className="absolute inset-0 bg-black/50 backdrop-blur-xs flex items-end justify-center z-50">
-            <form 
+            <form
               onSubmit={handleFinalSubmit}
               className="w-full bg-white rounded-t-4xl p-6 shadow-[0_-8px_32px_rgba(0,0,0,0.15)] flex flex-col gap-4 border-t border-zinc-100 max-w-105"
             >

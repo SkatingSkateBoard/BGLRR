@@ -43,11 +43,23 @@ export default function CallPage({ params }: PageProps) {
   const [supabase] = useState(() => createClient());
   const serverUrl = process.env.NEXT_PUBLIC_LIVEKIT_URL || "ws://localhost:7880";
   const emergencyId = Number(roomId.replace("emergency-", ""));
+  const callKey = `resident-call-${emergencyId}`;
 
   const [ended, setEnded] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+  const [autoJoin, setAutoJoin] = useState(false);
   const latestFixRef = useRef<LatLng | null>(null);
 
-  // Called by the shell on Join and Rejoin. Nothing connects on page open.
+  // Set by the report page right before it redirects here. Read once, then cleared,
+  // so a refresh or a return to this route shows the join screen instead.
+  useEffect(() => {
+    if (localStorage.getItem(callKey) === "autojoin") {
+      localStorage.setItem(callKey, "joined");
+      setAutoJoin(true);
+    }
+  }, [callKey]);
+
+  // Called by the shell on Join and Rejoin, and on auto-join.
   const fetchSession = useCallback(async (): Promise<
     { token: string; serverUrl: string } | { error: string }
   > => {
@@ -58,7 +70,20 @@ export default function CallPage({ params }: PageProps) {
     return { token: active.livekitToken, serverUrl };
   }, [roomId, serverUrl]);
 
-  // The call ends when the responder resolves the emergency.
+  // Load the current status once, so the join screen has it before any realtime update.
+  useEffect(() => {
+    if (Number.isNaN(emergencyId)) return;
+    supabase
+      .from("tbl_emergency_req")
+      .select("status")
+      .eq("id", emergencyId)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (data?.status) setStatus(data.status);
+      });
+  }, [supabase, emergencyId]);
+
+  // Status changes end the call when resolved, and keep the join screen current otherwise.
   useEffect(() => {
     if (Number.isNaN(emergencyId)) return;
     const channel = supabase
@@ -67,7 +92,10 @@ export default function CallPage({ params }: PageProps) {
         "postgres_changes",
         { event: "UPDATE", schema: "public", table: "tbl_emergency_req", filter: `id=eq.${emergencyId}` },
         (payload) => {
-          if (payload.new?.status === "resolved") setEnded("This emergency has been resolved.");
+          const next = payload.new?.status as string | undefined;
+          if (!next) return;
+          setStatus(next);
+          if (next === "resolved") setEnded("This emergency has been resolved.");
         }
       )
       .on(
@@ -123,7 +151,14 @@ export default function CallPage({ params }: PageProps) {
         roomKey={roomId}
         supabase={supabase}
         fetchToken={fetchSession}
+        autoJoin={autoJoin}
+        onJoined={() => {
+          try {
+            localStorage.setItem(callKey, "joined");
+          } catch {}
+        }}
         onMyFix={handleFix}
+        status={status}
         callPanel={<ResidentCallPanel roomId={roomId} />}
       />
     </main>
