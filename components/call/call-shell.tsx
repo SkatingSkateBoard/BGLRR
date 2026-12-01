@@ -799,7 +799,7 @@ function MapPanel({
               className={`flex flex-1 items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-bold disabled:opacity-60 ${t.primary}`}
             >
               <Navigation className="h-4 w-4" />
-              {routing ? 'Calculating…' : hasRoute ? 'Recalculate route' : 'Route to other person'}
+              {routing ? 'Calculating…' : hasRoute ? 'Recalculate route' : 'Route to Resident'}
             </button>
             {hasRoute && (
               <button
@@ -821,7 +821,7 @@ function MapPanel({
           )}
           {destMoved && (
             <p className={`text-[11px] ${t.warn}`}>
-              The other person has moved. Tap Recalculate for an updated route.
+              The Resident has moved. Tap Recalculate for an updated route.
             </p>
           )}
           {indirect && (
