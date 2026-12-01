@@ -13,10 +13,10 @@ import {
 } from "@livekit/components-react";
 import { ConnectionState } from "livekit-client";
 import {
+  createCallRecord,
   notifyResponder,
   processCallRecording,
   discardFalseAlarm,
-  saveOperatorNotes,
 } from "@/app/actions/livekit";
 import { useCallRecorder } from "@/app/hooks/useCallRecorder";
 import { useKrispNoiseFilter } from "@livekit/components-react/krisp";
@@ -212,7 +212,8 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
     await room.disconnect();
   };
 
-  // Each step is named, so a failure tells you exactly where it stopped.
+  // Order: finalize the recording, save the record with the notes, alert responders,
+  // then transcribe. Responders see the record before they're alerted.
   const handleNotify = async () => {
     if (busy || notified) return;
     setBusy("notify");
@@ -222,9 +223,9 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
     try {
       const storagePath = await finalize();
 
-      step = "Saving notes";
-      const saved = await saveOperatorNotes(requestId, notes);
-      if (!saved.success) throw new Error(saved.error ?? "Unknown error");
+      step = "Saving the record";
+      const created = await createCallRecord(requestId, notes, storagePath ?? null);
+      if (!created.success) throw new Error(created.error);
 
       step = "Notifying responders";
       const res = await notifyResponder(requestId);

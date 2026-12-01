@@ -155,6 +155,45 @@ async function summarizeEmergencyCall(
   }
 }
 
+// Creates the call record with the operator's notes, before responders are alerted.
+// Upserts, so pressing Notify again after a failure reuses the same row.
+export async function createCallRecord(
+  requestId: number,
+  notes: string,
+  storagePath: string | null
+): Promise<{ success: true } | { success: false; error: string }> {
+  // TODO (required before going live): verify the caller is the operator for this request.
+  if (!(await getAuthedClient())) return { success: false, error: "Unauthorized" };
+
+  const admin = getAdminClient();
+
+  const { data: req, error: reqErr } = await admin
+    .from("tbl_emergency_req")
+    .select("resident_id")
+    .eq("id", requestId)
+    .single();
+
+  if (reqErr || !req) {
+    return { success: false, error: reqErr?.message ?? "Request not found." };
+  }
+
+  const { error } = await admin
+    .from("tbl_emergency_result")
+    .upsert(
+      {
+        emergency_req_id: requestId,
+        resident_id: req.resident_id,
+        operator_notes: notes.trim().slice(0, 5000),
+        audio_path: storagePath,
+        summary: "Generating summary...",
+      },
+      { onConflict: "emergency_req_id" }
+    );
+
+  if (error) return { success: false, error: error.message };
+  return { success: true };
+}
+
 // Alerts responders and sets the request to on-standby.
 // The LiveKit room stays open so the resident keeps waiting while the operator stays on the line.
 export async function notifyResponder(requestId: number) {
@@ -183,14 +222,14 @@ export async function notifyResponder(requestId: number) {
   return { success: true };
 }
 
-// Transcribes and summarizes the uploaded recording. Never throws, so the
-// operator's flow continues even if this step fails.
+// Transcribes and summarizes the recording into the row created by createCallRecord.
+// Never throws, so the operator's flow continues even if this step fails.
 export async function processCallRecording(requestId: number, storagePath: string) {
   if (!(await getAuthedClient())) return { success: false, error: "Unauthorized" };
 
-  try {
-    const supabaseAdmin = getAdminClient();
+  const supabaseAdmin = getAdminClient();
 
+  try {
     const { data: fileData, error: downloadError } = await supabaseAdmin.storage
       .from("call-recordings")
       .download(storagePath);
@@ -212,51 +251,33 @@ export async function processCallRecording(requestId: number, storagePath: strin
       end: u.end,
     }));
 
-    const { data: reqData } = await supabaseAdmin
-      .from("tbl_emergency_req")
-      .select("resident_id")
-      .eq("id", requestId)
-      .single();
-
-    // Insert first so the transcript and audio are saved even if summarizing fails
-    const { data: insertedRow, error: dbError } = await supabaseAdmin
+    const { error: transcriptErr } = await supabaseAdmin
       .from("tbl_emergency_result")
-      .insert({
-        emergency_req_id: requestId,
-        resident_id: reqData?.resident_id ?? 0,
-        call_transcript: formattedTranscript,
-        summary: "Generating summary...",
-        audio_path: storagePath,
-      })
-      .select("id")
-      .single();
+      .update({ call_transcript: formattedTranscript })
+      .eq("emergency_req_id", requestId);
 
-    if (dbError) throw dbError;
+    if (transcriptErr) throw transcriptErr;
 
     const summaryText = await summarizeEmergencyCall(formattedTranscript);
 
-    const { error: updateError } = await supabaseAdmin
+    const { error: summaryErr } = await supabaseAdmin
       .from("tbl_emergency_result")
       .update({ summary: summaryText })
-      .eq("id", insertedRow.id);
+      .eq("emergency_req_id", requestId);
 
-    if (updateError) {
-      console.error("[processCallRecording] Summary update warning:", updateError.message);
+    if (summaryErr) {
+      console.error("[processCallRecording] Summary update warning:", summaryErr.message);
     }
 
     return { success: true };
   } catch (bgErr: any) {
-    let c: any = bgErr;
-    let depth = 0;
-    while (c && depth < 5) {
-      console.error(`[processCallRecording error ${depth}]`, {
-        name: c.name,
-        message: c.message,
-        code: c.code,
-      });
-      c = c.cause;
-      depth++;
-    }
+    console.error("[processCallRecording] failed:", bgErr?.message);
+
+    await supabaseAdmin
+      .from("tbl_emergency_result")
+      .update({ summary: "No summary made" })
+      .eq("emergency_req_id", requestId);
+
     return { success: false, error: bgErr?.message };
   }
 }
@@ -284,28 +305,5 @@ export async function discardFalseAlarm(
   await admin.from("tbl_emergency_result").delete().eq("emergency_req_id", requestId);
   await admin.from("tbl_emergency_req").delete().eq("id", requestId);
 
-  return { success: true };
-}
-
-export async function saveOperatorNotes(
-  requestId: number,
-  notes: string
-): Promise<{ success: true } | { success: false; error: string }> {
-  // TODO (required before going live): verify the caller is the operator assigned to this request.
-  // Copy the pattern from requireResponder() in app/actions/responder.ts.
-  // Without this check, anyone with a request ID can overwrite the operator's notes.
-
-  const supabase = await createServerSideClient(); // use the same createClient your livekit.ts already imports
-  const cleaned = notes.trim().slice(0, 5000);
-
-  const { data, error } = await supabase
-    .from("tbl_emergency_result")
-    .update({ operator_notes: cleaned })
-    .eq("emergency_req_id", requestId)
-    .select("id")
-    .maybeSingle();
-
-  if (error) return { success: false, error: error.message };
-  if (!data) return { success: false, error: "No result record exists for this emergency yet." };
   return { success: true };
 }
