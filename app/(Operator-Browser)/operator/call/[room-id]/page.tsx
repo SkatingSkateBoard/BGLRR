@@ -2,13 +2,16 @@
 
 import { use, useState, useEffect } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
+import type { RealtimeChannel } from "@supabase/supabase-js";
 import {
   LiveKitRoom,
   RoomAudioRenderer,
   useParticipants,
   useLocalParticipant,
   useRoomContext,
+  useConnectionState,
 } from "@livekit/components-react";
+import { ConnectionState } from "livekit-client";
 import {
   notifyResponder,
   processCallRecording,
@@ -18,6 +21,7 @@ import {
 import { useCallRecorder } from "@/app/hooks/useCallRecorder";
 import { useKrispNoiseFilter } from "@livekit/components-react/krisp";
 import { Track } from "livekit-client";
+import { createClient } from "@/utils/supabase/client";
 import {
   ShieldAlert,
   Mic,
@@ -44,9 +48,7 @@ function MapPlaceholder() {
       <div className="mb-2.5 flex h-11 w-11 items-center justify-center rounded-full bg-indigo-900/10 text-indigo-900">
         <MapPin className="h-5 w-5" />
       </div>
-      <p className="text-sm font-semibold text-slate-800">
-        Live Location Tracking
-      </p>
+      <p className="text-sm font-semibold text-slate-800">Live Location Tracking</p>
       <p className="mt-1 text-xs text-slate-500 max-w-xs">
         Map placeholder. Resident GPS coordinates will appear here.
       </p>
@@ -102,6 +104,7 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
 
   const participants = useParticipants();
   const room = useRoomContext();
+  const connectionState = useConnectionState();
   const { localParticipant, isMicrophoneEnabled } = useLocalParticipant();
   const [time, setTime] = useState(0);
   const [busy, setBusy] = useState<BusyAction>(null);
@@ -109,7 +112,42 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
   const [notified, setNotified] = useState(false);
   const { start, stopSession, finalize, clear } = useCallRecorder(room, requestId);
 
-  // Notes: local draft on every keystroke, saved to the database only on Notify.
+  // ---- Shared call presence -------------------------------------------------
+  // Announces the operator on the same channel the resident and responder read.
+  // Only tracked while this device is actually connected to the LiveKit room.
+  const [supabase] = useState(() => createClient());
+  const [presenceChannel, setPresenceChannel] = useState<RealtimeChannel | null>(null);
+
+  useEffect(() => {
+    const channel = supabase.channel(`call-presence:${roomId}`, {
+      config: {
+        presence: {
+          key: `operator-${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`,
+        },
+      },
+    });
+
+    channel.subscribe((subStatus) => {
+      if (subStatus === "SUBSCRIBED") setPresenceChannel(channel);
+    });
+
+    return () => {
+      setPresenceChannel(null);
+      supabase.removeChannel(channel);
+    };
+  }, [supabase, roomId]);
+
+  const roomConnected = connectionState === ConnectionState.Connected;
+
+  useEffect(() => {
+    if (!presenceChannel || !roomConnected) return;
+    presenceChannel.track({ role: "operator", at: Date.now() });
+    return () => {
+      presenceChannel.untrack();
+    };
+  }, [presenceChannel, roomConnected]);
+
+  // ---- Notes: local draft on every keystroke, database only on Notify -------
   const notesKey = `operator-notes-${requestId}`;
   const [notes, setNotes] = useState("");
   const [notesLoaded, setNotesLoaded] = useState(false);
@@ -130,6 +168,7 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
     } catch {}
   };
 
+  // ---- Krisp noise filter ---------------------------------------------------
   const micTrack = localParticipant?.getTrackPublication(Track.Source.Microphone);
   const { isNoiseFilterEnabled, setNoiseFilterEnabled, isNoiseFilterPending } =
     useKrispNoiseFilter();
@@ -142,6 +181,7 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
     }
   }, [micTrack, isNoiseFilterEnabled, isNoiseFilterPending, setNoiseFilterEnabled]);
 
+  // ---- Recording ------------------------------------------------------------
   // Every join starts a new recording session. Earlier sessions are kept in IndexedDB.
   useEffect(() => {
     if (room?.state === "connected") start();
@@ -159,6 +199,7 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
     return () => clearInterval(timer);
   }, []);
 
+  // ---- Derived values -------------------------------------------------------
   const isMuted = !isMicrophoneEnabled;
 
   const formatTime = (s: number) =>
@@ -178,6 +219,7 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
     )
     .join(", ");
 
+  // ---- Actions --------------------------------------------------------------
   const toggleMute = async () => {
     await localParticipant.setMicrophoneEnabled(isMuted);
   };
@@ -268,21 +310,16 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
                 {isNoiseFilterEnabled ? "Krisp AI Active" : "Krisp Syncing"}
               </span>
             </div>
-            <p className="text-xs font-mono text-slate-500 mt-0.5">
-              CHANNEL // {roomId}
-            </p>
+            <p className="text-xs font-mono text-slate-500 mt-0.5">CHANNEL // {roomId}</p>
           </div>
         </div>
 
-        {/* Right Status Pill + Leave */}
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-3 px-4 py-2 rounded-xl border border-slate-200 bg-slate-50">
             <span
               className={
                 "w-2.5 h-2.5 rounded-full " +
-                (isResidentConnected
-                  ? "bg-emerald-500 animate-pulse"
-                  : "bg-amber-400")
+                (isResidentConnected ? "bg-emerald-500 animate-pulse" : "bg-amber-400")
               }
             />
             <span className="text-xs font-semibold text-slate-700">
@@ -324,9 +361,7 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
             <div className="grid grid-cols-2 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-100">
               <div>
                 <p className="text-[11px] text-slate-400">Incident Feed Room</p>
-                <p className="text-sm font-bold font-mono text-slate-800 mt-0.5">
-                  {roomId}
-                </p>
+                <p className="text-sm font-bold font-mono text-slate-800 mt-0.5">{roomId}</p>
               </div>
               <div>
                 <p className="text-[11px] text-slate-400">Connection Link</p>
@@ -352,7 +387,7 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
           </div>
         </div>
 
-        {/* Right Card: Live Audio Waveform Viewport */}
+        {/* Right Card: Live Audio Viewport */}
         <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm flex flex-col items-center justify-center min-h-72 relative overflow-hidden">
           <div
             className={
@@ -362,17 +397,11 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
                 : "bg-slate-100 text-slate-400 border border-slate-200")
             }
           >
-            <Radio
-              className={
-                "w-8 h-8 " + (isResidentConnected ? "animate-pulse" : "")
-              }
-            />
+            <Radio className={"w-8 h-8 " + (isResidentConnected ? "animate-pulse" : "")} />
           </div>
 
           <p className="text-lg font-bold text-slate-900 text-center">
-            {isResidentConnected
-              ? "Incoming Resident Audio Secure"
-              : "Awaiting Resident Stream"}
+            {isResidentConnected ? "Incoming Resident Audio Secure" : "Awaiting Resident Stream"}
           </p>
           <p className="text-sm text-slate-500 text-center mt-1.5 max-w-sm leading-relaxed">
             {isResidentConnected
@@ -456,9 +485,7 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
           </button>
         </div>
 
-        {error && (
-          <p className="text-xs text-red-600 text-center max-w-md">{error}</p>
-        )}
+        {error && <p className="text-xs text-red-600 text-center max-w-md">{error}</p>}
       </footer>
     </div>
   );

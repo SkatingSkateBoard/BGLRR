@@ -1,14 +1,21 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import dynamic from 'next/dynamic';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
 import {
   LiveKitRoom,
   RoomAudioRenderer,
   useConnectionState,
   useLocalParticipant,
-  useParticipants,
   useRoomContext,
 } from '@livekit/components-react';
 import { ConnectionState } from 'livekit-client';
@@ -25,7 +32,7 @@ const CallMap = dynamic(() => import('@/components/call/call-map'), {
 });
 
 const MIN_ROUTE_DISTANCE_M = 30; // closer than this, GPS error is bigger than the gap
-const DEST_MOVED_HINT_M = 50; // warn when the resident has moved this far from the route's end
+const DEST_MOVED_HINT_M = 50; // warn when the other person has moved this far from the route's end
 const PROGRESS_LOOKAHEAD = 200; // how many route points ahead we check for progress
 
 type TokenResult = { token: string; serverUrl: string } | { error: string };
@@ -35,26 +42,42 @@ export type RouteResult =
   | { success: false; error: string };
 
 type RouteState = {
-  coords: [number, number][]; // the full route as calculated
-  to: LatLng; // where the route ends
+  coords: [number, number][];
+  to: LatLng;
   indirect: boolean;
 };
+
+// Who is connected to the LiveKit room. Every device reads this same value.
+export type CallPresence = {
+  residentIn: boolean;
+  responderIn: boolean;
+  operatorIn: boolean;
+};
+
+const EMPTY_PRESENCE: CallPresence = { residentIn: false, responderIn: false, operatorIn: false };
+
+const CallPresenceContext = createContext<CallPresence>(EMPTY_PRESENCE);
+
+/** Use inside any call panel to read who is connected. Same answer on every device. */
+export function useCallPresence(): CallPresence {
+  return useContext(CallPresenceContext);
+}
 
 type Props = {
   role: Role;
   emergencyId: number;
-  roomKey: string; // e.g. "emergency-42", used as tracking:<roomKey>
+  roomKey: string; // must match the operator's room id, e.g. "emergency-42"
   supabase: SupabaseClient;
   fetchToken: () => Promise<TokenResult>; // called on Join and Rejoin, never on page open
-  autoJoin?: boolean; // true when opened from the dashboard's Join button
-  onJoined?: () => void; // lets the page remember that this device joined
+  autoJoin?: boolean;
+  onJoined?: () => void;
   onMyFix?: (fix: LatLng) => void;
   notesSlot?: ReactNode;
   otherFallback?: LatLng | null;
   callPanel?: ReactNode;
   fetchRoute?: (from: LatLng, to: LatLng) => Promise<RouteResult>;
-  showOperatorChip?: boolean; // show "Operator not in call" even before the operator reports in
-  status?: string | null; // the request's status, shown as a pill in the header
+  showOperatorChip?: boolean;
+  status?: string | null;
 };
 
 const STATUS_STYLE: Record<string, { label: string; cls: string }> = {
@@ -63,6 +86,14 @@ const STATUS_STYLE: Record<string, { label: string; cls: string }> = {
   active: { label: 'Active', cls: 'border-sky-500/40 bg-sky-500/15 text-sky-300' },
   resolving: { label: 'Responder assigned', cls: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300' },
   resolved: { label: 'Resolved', cls: 'border-slate-500/40 bg-slate-500/15 text-slate-300' },
+};
+
+const STATUS_MESSAGE: Record<string, string> = {
+  pending: 'Please wait for an operator to join. Do not hang up.',
+  'on-standby': 'The operator has now notified the corresponding responder. Please wait for a responder. Do not hang up.',
+  active: 'Please wait for a responder to be assigned.',
+  resolving: 'A responder has now been assigned and is on the way. Please stay on the screen.',
+  resolved: 'This emergency has been resolved.',
 };
 
 function StatusPill({ status }: { status: string }) {
@@ -90,6 +121,11 @@ function haversineMeters(a: LatLng, b: LatLng) {
 
 const toLatLng = ([lat, lng]: [number, number]): LatLng => ({ lat, lng });
 
+// Random key per device, so two tabs on one phone don't overwrite each other.
+function newPresenceKey() {
+  return Math.random().toString(36).slice(2) + Date.now().toString(36);
+}
+
 export default function CallShell({
   role,
   emergencyId,
@@ -116,34 +152,67 @@ export default function CallShell({
   const [panel, setPanel] = useState<0 | 1>(0);
   const scrollerRef = useRef<HTMLDivElement>(null);
 
-  // Route state. One calculation per tap. Progress is tracked locally, with no extra requests.
+  // Route state. One calculation per tap. Progress is tracked locally.
   const [routeState, setRouteState] = useState<RouteState | null>(null);
-  const [progress, setProgress] = useState(0); // index of the next route point still ahead
-  const progressRef = useRef(0); // mirrors `progress` so it only ever moves forward
+  const [progress, setProgress] = useState(0);
+  const progressRef = useRef(0);
   const [routing, setRouting] = useState(false);
   const [routeError, setRouteError] = useState<string | null>(null);
   const [arrivedNotice, setArrivedNotice] = useState(false);
 
-  // Location and call status run from the moment the screen opens, joined or not.
-  const { mine, theirs, otherInCall, operatorInCall } = useLiveLocations(
-    supabase,
-    roomKey,
-    role,
-    joined
-  );
+  // ---- Call presence: one source of truth ----------------------------------
+  const [presence, setPresence] = useState<CallPresence>(EMPTY_PRESENCE);
+  const [presenceChannel, setPresenceChannel] = useState<RealtimeChannel | null>(null);
+
+  // Subscribed for the life of the screen, joined or not, so every device sees the same state.
+  useEffect(() => {
+    const channel = supabase.channel(`call-presence:${roomKey}`, {
+      config: { presence: { key: newPresenceKey() } },
+    });
+
+    const readPresence = () => {
+      const state = channel.presenceState<{ role: string }>();
+      const roles = new Set<string>();
+      for (const metas of Object.values(state)) {
+        for (const meta of metas) roles.add(meta.role);
+      }
+      setPresence({
+        residentIn: roles.has('resident'),
+        responderIn: roles.has('responder'),
+        operatorIn: roles.has('operator'),
+      });
+    };
+
+    channel
+      .on('presence', { event: 'sync' }, readPresence)
+      .subscribe((subStatus) => {
+        if (subStatus === 'SUBSCRIBED') {
+          readPresence();
+          setPresenceChannel(channel);
+        }
+      });
+
+    return () => {
+      setPresenceChannel(null);
+      supabase.removeChannel(channel);
+    };
+  }, [supabase, roomKey]);
+
+  // The other side's status, read from the shared presence.
+  const otherInCall = role === 'resident' ? presence.responderIn : presence.residentIn;
+  const operatorInCall = presence.operatorIn;
+  const showOperator = operatorInCall || showOperatorChip;
+  const otherLabel = role === 'resident' ? 'Responder' : 'Resident';
+
+  // ---- Location ------------------------------------------------------------
+  const { mine, theirs } = useLiveLocations(supabase, roomKey, role, joined);
 
   useEffect(() => {
     if (mine && onMyFix) onMyFix(mine);
   }, [mine, onMyFix]);
 
-  // The other person's pin: live location if we have it, otherwise the saved fallback.
   const destination = theirs ?? otherFallback;
-  const otherLabel = role === 'resident' ? 'Responder' : 'Resident';
 
-  // The operator chip shows when the operator is in the call, or when this page says it should always show.
-  const showOperator = operatorInCall || showOperatorChip;
-
-  // Advance progress only forward, checking a window of points ahead of where we already are.
   useEffect(() => {
     if (!routeState || !mine) return;
     const pts = routeState.coords;
@@ -165,7 +234,6 @@ export default function CallShell({
     }
   }, [mine, routeState]);
 
-  // What's left of the route: from the responder's pin through the points still ahead.
   const remaining = useMemo(() => {
     if (!routeState || !mine) return null;
     const line: [number, number][] = [
@@ -179,11 +247,9 @@ export default function CallShell({
     return { line, meters };
   }, [routeState, mine, progress]);
 
-  // Straight-line distance to the other person. Used for arrival and the too-close check.
   const straightM = mine && destination ? haversineMeters(mine, destination) : null;
   const arrived = straightM !== null && straightM < MIN_ROUTE_DISTANCE_M;
 
-  // Arrival removes the route automatically, so no old line stays on the map.
   useEffect(() => {
     if (arrived && routeState) {
       progressRef.current = 0;
@@ -198,6 +264,7 @@ export default function CallShell({
       ? haversineMeters(destination, routeState.to) >= DEST_MOVED_HINT_M
       : false;
 
+  // ---- Join / leave --------------------------------------------------------
   const join = async () => {
     setJoining(true);
     setJoinError(null);
@@ -214,7 +281,6 @@ export default function CallShell({
     onJoined?.();
   };
 
-  // Auto-join once when opened from the Join button. Never on a plain page open.
   const autoJoinedRef = useRef(false);
   useEffect(() => {
     if (autoJoin && !autoJoinedRef.current) {
@@ -231,14 +297,12 @@ export default function CallShell({
     setPanel(i);
   };
 
-  // Keeps the active tab in sync when the user swipes instead of tapping.
   const onScroll = () => {
     const el = scrollerRef.current;
     if (!el || el.clientWidth === 0) return;
     setPanel(Math.round(el.scrollLeft / el.clientWidth) === 1 ? 1 : 0);
   };
 
-  // One calculation per tap. Recalculate replaces the route and resets progress.
   const requestRoute = async () => {
     if (!fetchRoute) return;
     if (!mine) {
@@ -246,7 +310,7 @@ export default function CallShell({
       return;
     }
     if (!destination) {
-      setRouteError("Waiting for the resident's location.");
+      setRouteError("Waiting for the other person's location.");
       return;
     }
 
@@ -255,7 +319,7 @@ export default function CallShell({
       setRouteState(null);
       progressRef.current = 0;
       setProgress(0);
-      setRouteError("You're already at the resident's location.");
+      setRouteError("You're already at the other person's location.");
       return;
     }
 
@@ -270,7 +334,6 @@ export default function CallShell({
       return;
     }
 
-    // A route far longer than the straight distance usually means a bad road match or a detour.
     const indirect = res.distanceM > apart * 2.5 && res.distanceM - apart > 300;
 
     progressRef.current = 0;
@@ -287,86 +350,108 @@ export default function CallShell({
   };
 
   return (
-    <LiveKitRoom
-      token={token ?? ''}
-      serverUrl={serverUrl ?? ''}
-      connect={joined}
-      audio
-      video={false}
-      // Dropped out of the call. Show Rejoin, never a dead end.
-      onDisconnected={() => {
-        setJoined(false);
-        setToken(null);
-      }}
-      className="flex h-dvh flex-col bg-gradient-to-b from-slate-900 to-slate-800 text-white"
-    >
-      <RoomAudioRenderer />
-
-      <nav className="flex items-center justify-between px-5 pb-2 pt-6">
-        <div className="flex flex-wrap items-center gap-2">
-          <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-red-300">
-            Emergency #{emergencyId}
-          </p>
-          {status && <StatusPill status={status} />}
-        </div>
-        <div className="flex gap-2">
-          <TabButton active={panel === 0} onClick={() => goTo(0)}>Call</TabButton>
-          <TabButton active={panel === 1} onClick={() => goTo(1)}>Map</TabButton>
-        </div>
-      </nav>
-
-      <div
-        ref={scrollerRef}
-        onScroll={onScroll}
-        className="flex flex-1 snap-x snap-mandatory overflow-x-auto overflow-y-hidden"
+    <CallPresenceContext.Provider value={presence}>
+      <LiveKitRoom
+        token={token ?? ''}
+        serverUrl={serverUrl ?? ''}
+        connect={joined}
+        audio
+        video={false}
+        onDisconnected={() => {
+          setJoined(false);
+          setToken(null);
+        }}
+        className="flex h-dvh flex-col bg-gradient-to-b from-slate-900 to-slate-800 text-white"
       >
-        <section className="w-full shrink-0 snap-start overflow-y-auto">
-          {joined ? (
-            callPanel ?? (
-              <DefaultCallPanel
-                role={role}
+        <PresenceTracker channel={presenceChannel} role={role} />
+        <RoomAudioRenderer />
+
+        <nav className="flex items-center justify-between px-5 pb-2 pt-6">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-red-300">
+              Emergency #{emergencyId}
+            </p>
+            {status && <StatusPill status={status} />}
+          </div>
+          <div className="flex gap-2">
+            <TabButton active={panel === 0} onClick={() => goTo(0)}>Call</TabButton>
+            <TabButton active={panel === 1} onClick={() => goTo(1)}>Map</TabButton>
+          </div>
+        </nav>
+
+        <div
+          ref={scrollerRef}
+          onScroll={onScroll}
+          className="flex flex-1 snap-x snap-mandatory overflow-x-auto overflow-y-hidden"
+        >
+          <section className="w-full shrink-0 snap-start overflow-y-auto">
+            {joined ? (
+              callPanel ?? (
+                <DefaultCallPanel
+                  role={role}
+                  otherInCall={otherInCall}
+                  operatorInCall={operatorInCall}
+                  showOperator={showOperator}
+                />
+              )
+            ) : (
+              <JoinView
+                joining={joining}
+                joinError={joinError}
+                everJoined={everJoined}
+                onJoin={join}
+                otherLabel={otherLabel}
+                otherInCall={otherInCall}
                 operatorInCall={operatorInCall}
                 showOperator={showOperator}
+                myLocating={mine !== null}
+                status={status}
               />
-            )
-          ) : (
-            <JoinView
-              joining={joining}
-              joinError={joinError}
-              everJoined={everJoined}
-              onJoin={join}
-              otherLabel={otherLabel}
-              otherInCall={otherInCall}
-              operatorInCall={operatorInCall}
-              showOperator={showOperator}
-              myLocating={mine !== null}
-            />
-          )}
-        </section>
+            )}
+          </section>
 
-        <section className="w-full shrink-0 snap-start overflow-y-auto">
-          <MapPanel
-            role={role}
-            mine={mine}
-            theirs={destination}
-            notesSlot={notesSlot}
-            canRoute={!!fetchRoute}
-            hasRoute={routeState !== null}
-            routeLine={remaining?.line ?? null}
-            routeKey={routeState}
-            remainingM={remaining?.meters ?? null}
-            arrivedNotice={arrivedNotice}
-            destMoved={destMoved}
-            indirect={routeState?.indirect ?? false}
-            routing={routing}
-            routeError={routeError}
-            onRoute={requestRoute}
-            onClear={clearRoute}
-          />
-        </section>
-      </div>
-    </LiveKitRoom>
+          <section className="w-full shrink-0 snap-start overflow-y-auto">
+            <MapPanel
+              role={role}
+              mine={mine}
+              theirs={destination}
+              notesSlot={notesSlot}
+              canRoute={!!fetchRoute}
+              hasRoute={routeState !== null}
+              routeLine={remaining?.line ?? null}
+              routeKey={routeState}
+              remainingM={remaining?.meters ?? null}
+              arrivedNotice={arrivedNotice}
+              destMoved={destMoved}
+              indirect={routeState?.indirect ?? false}
+              routing={routing}
+              routeError={routeError}
+              onRoute={requestRoute}
+              onClear={clearRoute}
+            />
+          </section>
+        </div>
+      </LiveKitRoom>
+    </CallPresenceContext.Provider>
   );
+}
+
+/**
+ * Announces this device on the presence channel only while it is actually
+ * connected to the LiveKit room. Leaving or dropping removes it automatically.
+ */
+function PresenceTracker({ channel, role }: { channel: RealtimeChannel | null; role: Role }) {
+  const state = useConnectionState();
+
+  useEffect(() => {
+    if (!channel || state !== ConnectionState.Connected) return;
+    channel.track({ role, at: Date.now() });
+    return () => {
+      channel.untrack();
+    };
+  }, [channel, state, role]);
+
+  return null;
 }
 
 function TabButton({
@@ -402,6 +487,7 @@ function JoinView({
   operatorInCall,
   showOperator,
   myLocating,
+  status,
 }: {
   joining: boolean;
   joinError: string | null;
@@ -412,18 +498,26 @@ function JoinView({
   operatorInCall: boolean;
   showOperator: boolean;
   myLocating: boolean;
+  status: string | null;
 }) {
+  const ended = status === 'resolved';
+  const heading = ended
+    ? 'Emergency resolved'
+    : everJoined
+    ? 'You are no longer on the call'
+    : 'Join the call';
+
+  const message =
+    (status && STATUS_MESSAGE[status]) ||
+    'Keep this screen open. Your location keeps sharing while it stays open.';
+
   return (
     <div className="flex min-h-full flex-col items-center justify-center gap-5 px-6 py-10 text-center">
       <p className="text-xs font-bold uppercase tracking-widest text-amber-300">
-        {everJoined ? 'Disconnected' : 'Not connected'}
+        {status ? (STATUS_STYLE[status]?.label ?? status) : everJoined ? 'Disconnected' : 'Not connected'}
       </p>
-      <h2 className="text-xl font-bold">
-        {everJoined ? 'You are no longer on the call' : 'Join the call'}
-      </h2>
-      <p className="max-w-xs text-sm text-slate-300">
-        Keep this screen open. Your location keeps sharing while it stays open.
-      </p>
+      <h2 className="text-xl font-bold">{heading}</h2>
+      <p className="max-w-xs text-sm text-slate-300">{message}</p>
 
       <div className="flex flex-wrap justify-center gap-2 text-xs">
         <Chip ok={otherInCall} label={otherInCall ? `${otherLabel} in call` : `${otherLabel} not in call`} />
@@ -433,13 +527,15 @@ function JoinView({
         <Chip ok={myLocating} label={myLocating ? 'Your GPS live' : 'Your GPS waiting'} />
       </div>
 
-      <button
-        onClick={onJoin}
-        disabled={joining}
-        className="w-full max-w-xs rounded-2xl bg-white px-4 py-3.5 text-sm font-bold text-slate-900 disabled:opacity-60"
-      >
-        {joining ? 'Connecting…' : everJoined ? 'Rejoin call' : 'Join call'}
-      </button>
+      {!ended && (
+        <button
+          onClick={onJoin}
+          disabled={joining}
+          className="w-full max-w-xs rounded-2xl bg-white px-4 py-3.5 text-sm font-bold text-slate-900 disabled:opacity-60"
+        >
+          {joining ? 'Connecting…' : everJoined ? 'Rejoin call' : 'Join call'}
+        </button>
+      )}
       {joinError && <p className="text-xs text-red-300">{joinError}</p>}
     </div>
   );
@@ -447,22 +543,20 @@ function JoinView({
 
 function DefaultCallPanel({
   role,
+  otherInCall,
   operatorInCall,
   showOperator,
 }: {
   role: Role;
+  otherInCall: boolean;
   operatorInCall: boolean;
   showOperator: boolean;
 }) {
   const room = useRoomContext();
   const state = useConnectionState();
-  const participants = useParticipants();
   const { localParticipant } = useLocalParticipant();
 
   const otherLabel = role === 'resident' ? 'Responder' : 'Resident';
-  const otherPrefix = role === 'resident' ? 'Responder-' : 'Resident-';
-  const otherInCall = participants.some((p) => p.identity.startsWith(otherPrefix));
-
   const connected = state === ConnectionState.Connected;
   const micOn = localParticipant.isMicrophoneEnabled;
 
@@ -553,7 +647,6 @@ function MapPanel({
   onRoute: () => void;
   onClear: () => void;
 }) {
-  // Map each pin to its role. `mine` is this device, `theirs` is the other side.
   const resident = role === 'resident' ? mine : theirs;
   const responder = role === 'responder' ? mine : theirs;
 
@@ -588,14 +681,14 @@ function MapPanel({
           </div>
 
           {arrivedNotice && (
-            <p className="text-xs text-emerald-300">You've reached the resident's location. Route cleared.</p>
+            <p className="text-xs text-emerald-300">You've reached the location. Route cleared.</p>
           )}
           {hasRoute && remainingM !== null && (
             <p className="text-xs text-slate-200">{formatDistance(remainingM)} remaining</p>
           )}
           {destMoved && (
             <p className="text-[11px] text-amber-300">
-              The resident has moved. Tap Recalculate for an updated route.
+              The other person has moved. Tap Recalculate for an updated route.
             </p>
           )}
           {indirect && (
