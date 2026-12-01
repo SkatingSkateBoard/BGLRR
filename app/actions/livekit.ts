@@ -261,29 +261,6 @@ export async function processCallRecording(requestId: number, storagePath: strin
   }
 }
 
-// Ends the emergency once responders have taken over. This is the only
-// normal path that deletes the LiveKit room.
-export async function closeEmergencyRoom(requestId: number) {
-  if (!(await getAuthedClient())) return { success: false, error: "Unauthorized" };
-
-  const api = new LiveKitAPI();
-  try {
-    await api.room.deleteRoom(`emergency-${requestId}`);
-  } catch (e) {
-    console.error("[closeEmergencyRoom] Room already closed or failed to delete:", e);
-  }
-
-  const admin = getAdminClient();
-  const { error } = await admin
-    .from("tbl_emergency_req")
-    .update({ status: "handling" })
-    .eq("id", requestId);
-
-  if (error) console.error("[closeEmergencyRoom] Status update warning:", error.message);
-
-  return { success: true };
-}
-
 // Dismisses a prank or accidental call. Deletes the room, the request, and its recording.
 export async function discardFalseAlarm(
   requestId: number,

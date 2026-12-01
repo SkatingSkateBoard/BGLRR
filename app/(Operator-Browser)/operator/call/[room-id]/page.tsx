@@ -12,7 +12,6 @@ import {
 import {
   notifyResponder,
   processCallRecording,
-  closeEmergencyRoom,
   discardFalseAlarm,
 } from "@/app/actions/livekit";
 import { useCallRecorder } from "@/app/hooks/useCallRecorder";
@@ -32,7 +31,7 @@ import {
   Trash2,
 } from "lucide-react";
 
-type BusyAction = "notify" | "false" | "leave" | "close" | null;
+type BusyAction = "notify" | "false" | "leave" | null;
 
 function MapPlaceholder() {
   return (
@@ -126,6 +125,13 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
     if (room?.state === "connected") start();
   }, [room?.state, start]);
 
+  // Stop the recorder if the page unmounts, including unplanned disconnects.
+  useEffect(() => {
+    return () => {
+      stopSession().catch((e) => console.error("Stop on unmount failed:", e));
+    };
+  }, [stopSession]);
+
   useEffect(() => {
     const timer = setInterval(() => setTime((p) => p + 1), 1000);
     return () => clearInterval(timer);
@@ -162,6 +168,8 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
     await room.disconnect();
   };
 
+  // Stitch and upload the recording, set the request to on-standby, alert
+  // responders, and transcribe. The room stays open and the operator stays on the line.
   const handleNotify = async () => {
     if (busy) return;
     setBusy("notify");
@@ -176,7 +184,6 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
 
       await clear().catch((e) => console.error("Local cleanup failed:", e));
 
-      // Operator stays on the call. Resident is still connected.
       setNotified(true);
       setBusy(null);
     } catch (err) {
@@ -186,22 +193,6 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
       );
       setBusy(null);
       start();
-    }
-  };
-
-  const handleCloseEmergency = async () => {
-    if (busy) return;
-    if (!window.confirm("Close this emergency and disconnect the resident?")) return;
-    setBusy("close");
-    setError(null);
-    try {
-      await stopSession();
-      await closeEmergencyRoom(requestId);
-      await room.disconnect();
-    } catch (err) {
-      console.error("Close emergency failed:", err);
-      setError("Could not close the emergency. Please try again.");
-      setBusy(null);
     }
   };
 
@@ -411,17 +402,6 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
               ? "Notifying Responder..."
               : "Notify Responder"}
           </button>
-
-          {notified && (
-            <button
-              onClick={handleCloseEmergency}
-              disabled={!!busy}
-              className="flex items-center gap-2.5 px-6 py-3 rounded-xl border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 text-sm font-semibold shadow-xs transition-colors cursor-pointer disabled:opacity-50"
-            >
-              <PhoneOff className="w-4 h-4" />
-              {busy === "close" ? "Closing..." : "Close Emergency"}
-            </button>
-          )}
         </div>
 
         {error && (

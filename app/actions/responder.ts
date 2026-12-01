@@ -6,9 +6,11 @@
 
 import { revalidatePath } from 'next/cache';
 import { AccessToken } from 'livekit-server-sdk';
-import { createClient } from '@/utils/supabase/server';
-import { createAdminClient } from '@/utils/supabase/server';
+import { createClient, createAdminClient } from '@/utils/supabase/server';
+
 const DASHBOARD_PATH = '/pwa/responder/dashboard';
+const PHOTO_BUCKET = 'emergency-photos';
+const SIGNED_URL_TTL = 60 * 60; // 1 hour
 
 const EMERGENCY_FIELDS =
   'id, resident_id, category, status, resident_description, photo_emergency, current_latitude, current_longitude, created_at, active_at, updated_at, responder_id';
@@ -63,8 +65,52 @@ async function requireResponder(): Promise<ResponderContext> {
 }
 
 /**
+ * Converts a stored photo value into a bucket object path. Accepts either the
+ * path itself or an older full URL that contains the bucket name.
+ */
+function toStoragePath(value: string): string {
+  const marker = `/${PHOTO_BUCKET}/`;
+  const idx = value.indexOf(marker);
+  if (idx === -1) return value;
+  return value.slice(idx + marker.length).split('?')[0];
+}
+
+/**
+ * Replaces each row's photo_emergency with a short-lived signed URL. Signing uses
+ * the admin client, so the bucket can stay private with no storage policy. Callers
+ * must run the responder check before calling this.
+ */
+async function signPhotoUrls<T extends { photo_emergency: string | null }>(
+  rows: T[]
+): Promise<T[]> {
+  const paths = rows.map((r) => (r.photo_emergency ? toStoragePath(r.photo_emergency) : null));
+  const toSign = [...new Set(paths.filter((p): p is string => !!p))];
+  if (toSign.length === 0) return rows;
+
+  const admin = await createAdminClient();
+  const { data, error } = await admin.storage
+    .from(PHOTO_BUCKET)
+    .createSignedUrls(toSign, SIGNED_URL_TTL);
+
+  if (error || !data) {
+    console.error('[signPhotoUrls] Failed to sign:', error?.message);
+    return rows.map((r) => ({ ...r, photo_emergency: null }));
+  }
+
+  const signed = new Map<string, string>();
+  for (const d of data) {
+    if (d.path && d.signedUrl) signed.set(d.path, d.signedUrl);
+  }
+
+  return rows.map((r, i) => {
+    const p = paths[i];
+    return { ...r, photo_emergency: p ? signed.get(p) ?? null : null };
+  });
+}
+
+/**
  * Standby queue (unclaimed, on-standby) plus this responder's current
- * 'resolving' assignment, if any.
+ * 'resolving' assignment, if any. Photos are returned as signed URLs.
  */
 export async function getStandbyAndActiveEmergencies(): Promise<
   ActionResult<{ standby: EmergencyRow[]; active: EmergencyRow | null }>
@@ -91,11 +137,15 @@ export async function getStandbyAndActiveEmergencies(): Promise<
   const err = standbyRes.error ?? activeRes.error;
   if (err) return { success: false, error: err.message };
 
-  return {
-    success: true,
-    standby: (standbyRes.data ?? []) as unknown as EmergencyRow[],
-    active: (activeRes.data ?? null) as unknown as EmergencyRow | null,
-  };
+  const standby = await signPhotoUrls((standbyRes.data ?? []) as unknown as EmergencyRow[]);
+
+  let active: EmergencyRow | null = null;
+  if (activeRes.data) {
+    const [signedActive] = await signPhotoUrls([activeRes.data as unknown as EmergencyRow]);
+    active = signedActive;
+  }
+
+  return { success: true, standby, active };
 }
 
 /**
@@ -108,7 +158,7 @@ export async function claimEmergency(
 ): Promise<ActionResult<{ emergency: EmergencyRow }>> {
   const ctx = await requireResponder();
   if (!ctx.ok) return { success: false, error: ctx.error };
-  const {  responderId } = ctx;
+  const { responderId } = ctx;
   const supabaseAdmin = await createAdminClient();
 
   // One active assignment per responder.
@@ -149,8 +199,10 @@ export async function claimEmergency(
     };
   }
 
+  const [signed] = await signPhotoUrls([data as unknown as EmergencyRow]);
+
   revalidatePath(DASHBOARD_PATH);
-  return { success: true, emergency: data as unknown as EmergencyRow };
+  return { success: true, emergency: signed };
 }
 
 /**
@@ -206,9 +258,6 @@ export async function getResponderCallToken(
 }
 
 /**
- * Marks the responder's own assigned emergency as resolved. Setting status to
- * 'resolved' is what disconnects the resident's call and unlocks their dashboard.
- *//**
  * Saves the responder's notes and marks their own assigned emergency as resolved,
  * in one update. Setting status to 'resolved' is what ends the resident's call.
  */
@@ -314,7 +363,7 @@ export async function getRouteToResident(
     return { success: false, error: 'Routing service is unreachable. Check the connection.' };
   }
 
-    if (!res.ok) {
+  if (!res.ok) {
     const body = await res.text();
     console.error('ORS error', res.status, body);
     return { success: false, error: `Routing service error (${res.status}). Try again.` };
