@@ -302,8 +302,6 @@ export async function resolveEmergency(
       resolved_at: new Date().toISOString(),
     })
     .eq('emergency_req_id', emergencyId)
-    .select('id')
-    .maybeSingle();
 
   if (resultError) return { success: false, error: resultError.message };
   if (!resultData) {
