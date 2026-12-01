@@ -278,7 +278,6 @@ export async function resolveEmergency(
     .from('tbl_emergency_req')
     .update({
       status: 'resolved',
-      notes: cleaned,
       updated_at: new Date().toISOString(),
     })
     .eq('id', emergencyId)
@@ -289,6 +288,23 @@ export async function resolveEmergency(
 
   if (error) return { success: false, error: error.message };
   if (!data) {
+    return {
+      success: false,
+      error: 'Could not resolve: this emergency is not assigned to you or is no longer active.',
+    };
+  }
+
+  const {data: resultData , error: resultError } = await supabase
+    .from('tbl_emergency_result')
+    .update({
+      responder_notes: cleaned,
+    })
+    .eq('emergency_req_id', emergencyId)
+    .select('id')
+    .maybeSingle();
+
+  if (resultError) return { success: false, error: resultError.message };
+  if (!resultData) {
     return {
       success: false,
       error: 'Could not resolve: this emergency is not assigned to you or is no longer active.',
