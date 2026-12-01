@@ -298,6 +298,8 @@ export async function resolveEmergency(
     .from('tbl_emergency_result')
     .update({
       responder_notes: cleaned,
+      resolved_by: responderId, 
+      resolved_at: new Date().toISOString(),
     })
     .eq('emergency_req_id', emergencyId)
     .select('id')
