@@ -267,49 +267,55 @@ export async function resolveEmergency(
 ): Promise<ActionResult> {
   const ctx = await requireResponder();
   if (!ctx.ok) return { success: false, error: ctx.error };
-  const { supabase, responderId } = ctx;
+  const { responderId } = ctx;
 
   const cleaned = notes.trim();
   if (cleaned.length > 5000) {
     return { success: false, error: 'Notes are too long (5000 characters max).' };
   }
 
-  const { data, error } = await supabase
+  const admin = await createAdminClient();
+  const now = new Date().toISOString();
+
+  // 1. Ownership check: this responder must hold this active emergency.
+  const { data: owned, error: ownErr } = await admin
     .from('tbl_emergency_req')
-    .update({
-      status: 'resolved',
-      updated_at: new Date().toISOString(),
-    })
+    .select('id')
     .eq('id', emergencyId)
     .eq('responder_id', responderId)
     .eq('status', 'resolving')
+    .maybeSingle();
+
+  if (ownErr) return { success: false, error: ownErr.message };
+  if (!owned) {
+    return {
+      success: false,
+      error: 'This emergency is not assigned to you or is no longer active.',
+    };
+  }
+
+  // 2. Save the result first. If this fails, the call is still active and retryable.
+  const { data: result, error: resultErr } = await admin
+    .from('tbl_emergency_result')
+    .update({ responder_notes: cleaned, resolved_by: responderId, resolved_at: now })
+    .eq('emergency_req_id', emergencyId)
     .select('id')
     .maybeSingle();
 
-  if (error) return { success: false, error: error.message };
-  if (!data) {
-    return {
-      success: false,
-      error: 'Could not resolve: this emergency is not assigned to you or is no longer active.',
-    };
+  if (resultErr) return { success: false, error: resultErr.message };
+  if (!result) {
+    return { success: false, error: 'No result record found for this emergency.' };
   }
 
-  const {data: resultData , error: resultError } = await supabase
-    .from('tbl_emergency_result')
-    .update({
-      responder_notes: cleaned,
-      resolved_by: responderId, 
-      resolved_at: new Date().toISOString(),
-    })
-    .eq('emergency_req_id', emergencyId)
+  // 3. End the resident's call only after the notes are saved.
+  const { error: reqErr } = await admin
+    .from('tbl_emergency_req')
+    .update({ status: 'resolved', updated_at: now })
+    .eq('id', emergencyId)
+    .eq('responder_id', responderId)
+    .eq('status', 'resolving');
 
-  if (resultError) return { success: false, error: resultError.message };
-  if (!resultData) {
-    return {
-      success: false,
-      error: 'Could not resolve: this emergency is not assigned to you or is no longer active.',
-    };
-  }
+  if (reqErr) return { success: false, error: reqErr.message };
 
   revalidatePath(DASHBOARD_PATH);
   return { success: true };
