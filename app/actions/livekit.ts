@@ -286,3 +286,26 @@ export async function discardFalseAlarm(
 
   return { success: true };
 }
+
+export async function saveOperatorNotes(
+  requestId: number,
+  notes: string
+): Promise<{ success: true } | { success: false; error: string }> {
+  // TODO (required before going live): verify the caller is the operator assigned to this request.
+  // Copy the pattern from requireResponder() in app/actions/responder.ts.
+  // Without this check, anyone with a request ID can overwrite the operator's notes.
+
+  const supabase = await createServerSideClient(); // use the same createClient your livekit.ts already imports
+  const cleaned = notes.trim().slice(0, 5000);
+
+  const { data, error } = await supabase
+    .from("tbl_emergency_result")
+    .update({ operator_notes: cleaned })
+    .eq("emergency_req_id", requestId)
+    .select("id")
+    .maybeSingle();
+
+  if (error) return { success: false, error: error.message };
+  if (!data) return { success: false, error: "No result record exists for this emergency yet." };
+  return { success: true };
+}

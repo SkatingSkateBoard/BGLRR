@@ -13,6 +13,7 @@ import {
   notifyResponder,
   processCallRecording,
   discardFalseAlarm,
+  saveOperatorNotes,
 } from "@/app/actions/livekit";
 import { useCallRecorder } from "@/app/hooks/useCallRecorder";
 import { useKrispNoiseFilter } from "@livekit/components-react/krisp";
@@ -108,6 +109,27 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
   const [notified, setNotified] = useState(false);
   const { start, stopSession, finalize, clear } = useCallRecorder(room, requestId);
 
+  // Notes: local draft on every keystroke, saved to the database only on Notify.
+  const notesKey = `operator-notes-${requestId}`;
+  const [notes, setNotes] = useState("");
+  const [notesLoaded, setNotesLoaded] = useState(false);
+
+  useEffect(() => {
+    let initial = "";
+    try {
+      initial = localStorage.getItem(notesKey) ?? "";
+    } catch {}
+    setNotes(initial);
+    setNotesLoaded(true);
+  }, [notesKey]);
+
+  const handleNotesChange = (value: string) => {
+    setNotes(value);
+    try {
+      localStorage.setItem(notesKey, value);
+    } catch {}
+  };
+
   const micTrack = localParticipant?.getTrackPublication(Track.Source.Microphone);
   const { isNoiseFilterEnabled, setNoiseFilterEnabled, isNoiseFilterPending } =
     useKrispNoiseFilter();
@@ -160,7 +182,7 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
     await localParticipant.setMicrophoneEnabled(isMuted);
   };
 
-  // Leave without finalizing. Audio stays in IndexedDB until Notify or False Alarm.
+  // Leave without finalizing. Audio and notes stay on this device until Notify or False Alarm.
   const handleLeave = async () => {
     if (busy) return;
     setBusy("leave");
@@ -168,8 +190,8 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
     await room.disconnect();
   };
 
-  // Stitch and upload the recording, set the request to on-standby, alert
-  // responders, and transcribe. The room stays open and the operator stays on the line.
+  // Save notes, stitch and upload the recording, set the request to on-standby,
+  // alert responders, and transcribe. The room stays open and the operator stays on the line.
   const handleNotify = async () => {
     if (busy) return;
     setBusy("notify");
@@ -177,19 +199,25 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
     try {
       const storagePath = await finalize();
 
+      const saved = await saveOperatorNotes(requestId, notes);
+      if (!saved.success) throw new Error(saved.error ?? "Could not save notes");
+
       const res = await notifyResponder(requestId);
       if (!res.success) throw new Error(res.error ?? "Notify failed");
 
       if (storagePath) await processCallRecording(requestId, storagePath);
 
       await clear().catch((e) => console.error("Local cleanup failed:", e));
+      try {
+        localStorage.removeItem(notesKey);
+      } catch {}
 
       setNotified(true);
       setBusy(null);
     } catch (err) {
       console.error("Notify responder failed:", err);
       setError(
-        "Could not send the notification. The recording is still saved on this device. Please try again."
+        "Could not send the notification. The recording and notes are still saved on this device. Please try again."
       );
       setBusy(null);
       start();
@@ -210,6 +238,9 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
       await stopSession();
       await discardFalseAlarm(requestId, null);
       await clear().catch((e) => console.error("Local cleanup failed:", e));
+      try {
+        localStorage.removeItem(notesKey);
+      } catch {}
       await room.disconnect();
     } catch (err) {
       console.error("False alarm failed:", err);
@@ -361,6 +392,27 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
             </div>
           )}
         </div>
+      </div>
+
+      {/* Operator Notes */}
+      <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+        <div className="mb-2 flex items-center justify-between">
+          <span className="text-xs font-bold uppercase tracking-wider text-indigo-900">
+            Operator Notes
+          </span>
+          <span className="text-[11px] text-slate-400">
+            Saved on this device. Sent to responders when you notify.
+          </span>
+        </div>
+        <textarea
+          value={notes}
+          onChange={(e) => handleNotesChange(e.target.value)}
+          disabled={!notesLoaded || !!busy}
+          maxLength={5000}
+          rows={5}
+          placeholder="Log what the resident reports, location details, actions taken..."
+          className="w-full resize-y rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-800 focus:border-indigo-900 focus:outline-none disabled:opacity-60"
+        />
       </div>
 
       {/* Bottom Controls Footer */}

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 type Result = { success: true } | { success: false; error: string };
 
@@ -8,8 +8,6 @@ type Props = {
   emergencyId: number;
   onResolve: (notes: string) => Promise<Result>;
 };
-
-const SAVE_DELAY_MS = 500;
 
 export default function NotesPanel({ emergencyId, onResolve }: Props) {
   const storageKey = `responder-notes-${emergencyId}`;
@@ -19,34 +17,29 @@ export default function NotesPanel({ emergencyId, onResolve }: Props) {
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const [resolving, setResolving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Restore the draft after a reload or app reset.
   useEffect(() => {
     try {
-      setDraft(localStorage.getItem(storageKey) ?? '');
+      const stored = localStorage.getItem(storageKey) ?? '';
+      setDraft(stored);
+      if (stored) setSavedAt(Date.now());
     } catch {
       // Storage can be blocked (private mode, disabled site data). Notes still work in memory.
     }
     setLoaded(true);
   }, [storageKey]);
 
-  // Autosave to this device, debounced so every keystroke doesn't write.
-  useEffect(() => {
-    if (!loaded) return;
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => {
-      try {
-        localStorage.setItem(storageKey, draft);
-        setSavedAt(Date.now());
-      } catch {
-        setSavedAt(null);
-      }
-    }, SAVE_DELAY_MS);
-    return () => {
-      if (timer.current) clearTimeout(timer.current);
-    };
-  }, [draft, loaded, storageKey]);
+  // Write every change to this device immediately, so nothing is lost if the page closes.
+  const handleChange = (value: string) => {
+    setDraft(value);
+    try {
+      localStorage.setItem(storageKey, value);
+      setSavedAt(Date.now());
+    } catch {
+      setSavedAt(null);
+    }
+  };
 
   const handleResolve = async () => {
     if (!window.confirm('Mark this emergency as resolved? The notes will be saved to the record.')) return;
@@ -82,7 +75,7 @@ export default function NotesPanel({ emergencyId, onResolve }: Props) {
 
       <textarea
         value={draft}
-        onChange={(e) => setDraft(e.target.value)}
+        onChange={(e) => handleChange(e.target.value)}
         disabled={resolving || !loaded}
         rows={6}
         placeholder="What you saw, who you spoke to, actions taken…"
