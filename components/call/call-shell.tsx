@@ -19,6 +19,23 @@ import {
   useRoomContext,
 } from '@livekit/components-react';
 import { ConnectionState } from 'livekit-client';
+import {
+  CheckCircle2,
+  Headset,
+  Hourglass,
+  Loader2,
+  Map as MapIcon,
+  MapPin,
+  Mic,
+  MicOff,
+  Navigation,
+  Phone,
+  PhoneOff,
+  Radio,
+  ShieldCheck,
+  Users,
+  type LucideIcon,
+} from 'lucide-react';
 import { useLiveLocations, type LatLng, type Role } from '@/app/hooks/useLiveLocation';
 
 // The map is client-only because Leaflet needs `window`.
@@ -63,6 +80,68 @@ export function useCallPresence(): CallPresence {
   return useContext(CallPresenceContext);
 }
 
+// Two looks. Resident matches the light dashboard. Responder is a dark control-room style.
+const THEMES = {
+  resident: {
+    shell: 'flex h-dvh flex-col bg-white text-[#0a0a0a]',
+    eyebrow: 'text-[#b52626]',
+    pill: 'border-[#cf6a0c]/40 bg-[#fff1e0] text-[#b35708]',
+    tabOn: 'bg-[#111] text-white',
+    tabOff: 'bg-zinc-100 text-zinc-600',
+    surface: 'rounded-[26px] border border-zinc-200 bg-zinc-50',
+    muted: 'text-zinc-500',
+    iconBox: 'bg-[#14a186]/10 text-[#0d8369]',
+    chipOn: 'border-[#14a186]/40 bg-[#14a186]/10 text-[#0d8369]',
+    chipOff: 'border-zinc-200 bg-white text-zinc-400',
+    primary: 'bg-[#111] text-white hover:bg-black',
+    error: 'text-[#b42318]',
+    notice: 'text-[#0d8369]',
+    warn: 'text-[#b35708]',
+  },
+  responder: {
+    shell: 'flex h-dvh flex-col bg-slate-950 text-white',
+    eyebrow: 'text-cyan-300',
+    pill: 'border-cyan-400/40 bg-cyan-400/10 text-cyan-300',
+    tabOn: 'bg-cyan-400 text-slate-950',
+    tabOff: 'bg-slate-800 text-slate-300',
+    surface: 'rounded-2xl border border-slate-800 bg-slate-900',
+    muted: 'text-slate-400',
+    iconBox: 'bg-cyan-400/10 text-cyan-300 ring-1 ring-cyan-400/30',
+    chipOn: 'border-cyan-400/40 bg-cyan-400/10 text-cyan-300',
+    chipOff: 'border-slate-700 bg-slate-900 text-slate-500',
+    primary: 'bg-cyan-400 text-slate-950 hover:bg-cyan-300',
+    error: 'text-red-300',
+    notice: 'text-emerald-300',
+    warn: 'text-amber-300',
+  },
+};
+
+type Theme = (typeof THEMES)['resident'];
+
+const STATUS_LABEL: Record<string, string> = {
+  pending: 'Pending',
+  'on-standby': 'On standby',
+  active: 'Active',
+  resolving: 'Responder assigned',
+  resolved: 'Resolved',
+};
+
+const STATUS_ICON: Record<string, LucideIcon> = {
+  pending: Hourglass,
+  'on-standby': Radio,
+  active: ShieldCheck,
+  resolving: Navigation,
+  resolved: CheckCircle2,
+};
+
+const STATUS_MESSAGE: Record<string, string> = {
+  pending: 'Please wait for an operator to join. Do not hang up.',
+  'on-standby': 'Your report has been sent. Please wait for a responder. Do not hang up.',
+  active: 'Please wait for a responder to be assigned.',
+  resolving: 'A responder has been assigned and is on the way. Please stay on the line.',
+  resolved: 'This emergency has been resolved.',
+};
+
 type Props = {
   role: Role;
   emergencyId: number;
@@ -80,30 +159,10 @@ type Props = {
   status?: string | null;
 };
 
-const STATUS_STYLE: Record<string, { label: string; cls: string }> = {
-  pending: { label: 'Pending', cls: 'border-amber-500/40 bg-amber-500/15 text-amber-300' },
-  'on-standby': { label: 'On standby', cls: 'border-amber-500/40 bg-amber-500/15 text-amber-300' },
-  active: { label: 'Active', cls: 'border-sky-500/40 bg-sky-500/15 text-sky-300' },
-  resolving: { label: 'Responder assigned', cls: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300' },
-  resolved: { label: 'Resolved', cls: 'border-slate-500/40 bg-slate-500/15 text-slate-300' },
-};
-
-const STATUS_MESSAGE: Record<string, string> = {
-  pending: 'Please wait for an operator to join. Do not hang up.',
-  'on-standby': 'The operator has now notified the corresponding responder. Please wait for a responder. Do not hang up.',
-  active: 'Please wait for a responder to be assigned.',
-  resolving: 'A responder has now been assigned and is on the way. Please stay on the screen.',
-  resolved: 'This emergency has been resolved.',
-};
-
-function StatusPill({ status }: { status: string }) {
-  const s = STATUS_STYLE[status] ?? {
-    label: status,
-    cls: 'border-slate-500/40 bg-slate-500/15 text-slate-300',
-  };
+function StatusPill({ status, t }: { status: string; t: Theme }) {
   return (
-    <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${s.cls}`}>
-      {s.label}
+    <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${t.pill}`}>
+      {STATUS_LABEL[status] ?? status}
     </span>
   );
 }
@@ -142,6 +201,8 @@ export default function CallShell({
   showOperatorChip = false,
   status = null,
 }: Props) {
+  const t: Theme = THEMES[role === 'resident' ? 'resident' : 'responder'];
+
   const [token, setToken] = useState<string | null>(null);
   const [serverUrl, setServerUrl] = useState<string | null>(null);
   const [joined, setJoined] = useState(false);
@@ -361,21 +422,27 @@ export default function CallShell({
           setJoined(false);
           setToken(null);
         }}
-        className="flex h-dvh flex-col bg-gradient-to-b from-slate-900 to-slate-800 text-white"
+        className={t.shell}
       >
         <PresenceTracker channel={presenceChannel} role={role} />
         <RoomAudioRenderer />
 
         <nav className="flex items-center justify-between px-5 pb-2 pt-6">
           <div className="flex flex-wrap items-center gap-2">
-            <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-red-300">
+            <p className={`text-[10px] font-bold uppercase tracking-[0.14em] ${t.eyebrow}`}>
               Emergency #{emergencyId}
             </p>
-            {status && <StatusPill status={status} />}
+            {status && <StatusPill status={status} t={t} />}
           </div>
           <div className="flex gap-2">
-            <TabButton active={panel === 0} onClick={() => goTo(0)}>Call</TabButton>
-            <TabButton active={panel === 1} onClick={() => goTo(1)}>Map</TabButton>
+            <TabButton active={panel === 0} onClick={() => goTo(0)} t={t}>
+              <Phone className="h-3.5 w-3.5" />
+              Call
+            </TabButton>
+            <TabButton active={panel === 1} onClick={() => goTo(1)} t={t}>
+              <MapIcon className="h-3.5 w-3.5" />
+              Map
+            </TabButton>
           </div>
         </nav>
 
@@ -388,6 +455,7 @@ export default function CallShell({
             {joined ? (
               callPanel ?? (
                 <DefaultCallPanel
+                  t={t}
                   role={role}
                   otherInCall={otherInCall}
                   operatorInCall={operatorInCall}
@@ -396,6 +464,8 @@ export default function CallShell({
               )
             ) : (
               <JoinView
+                t={t}
+                role={role}
                 joining={joining}
                 joinError={joinError}
                 everJoined={everJoined}
@@ -412,6 +482,7 @@ export default function CallShell({
 
           <section className="w-full shrink-0 snap-start overflow-y-auto">
             <MapPanel
+              t={t}
               role={role}
               mine={mine}
               theirs={destination}
@@ -458,17 +529,19 @@ function TabButton({
   active,
   onClick,
   children,
+  t,
 }: {
   active: boolean;
   onClick: () => void;
   children: ReactNode;
+  t: Theme;
 }) {
   return (
     <button
       onClick={onClick}
       aria-pressed={active}
-      className={`rounded-full px-4 py-1.5 text-xs font-bold transition ${
-        active ? 'bg-white text-slate-900' : 'bg-slate-700 text-slate-200'
+      className={`flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-bold transition ${
+        active ? t.tabOn : t.tabOff
       }`}
     >
       {children}
@@ -476,8 +549,33 @@ function TabButton({
   );
 }
 
+function Chip({
+  ok,
+  label,
+  icon: Icon,
+  t,
+}: {
+  ok: boolean;
+  label: string;
+  icon: LucideIcon;
+  t: Theme;
+}) {
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-semibold ${
+        ok ? t.chipOn : t.chipOff
+      }`}
+    >
+      <Icon className="h-3.5 w-3.5" />
+      {label}
+    </span>
+  );
+}
+
 /** Shown whenever this device is not in the LiveKit call. */
 function JoinView({
+  t,
+  role,
   joining,
   joinError,
   everJoined,
@@ -489,6 +587,8 @@ function JoinView({
   myLocating,
   status,
 }: {
+  t: Theme;
+  role: Role;
   joining: boolean;
   joinError: string | null;
   everJoined: boolean;
@@ -501,6 +601,10 @@ function JoinView({
   status: string | null;
 }) {
   const ended = status === 'resolved';
+  const StatusIcon: LucideIcon =
+    (status && STATUS_ICON[status]) || (everJoined ? PhoneOff : Phone);
+  const OtherIcon: LucideIcon = role === 'resident' ? ShieldCheck : Users;
+
   const heading = ended
     ? 'Emergency resolved'
     : everJoined
@@ -513,40 +617,57 @@ function JoinView({
 
   return (
     <div className="flex min-h-full flex-col items-center justify-center gap-5 px-6 py-10 text-center">
-      <p className="text-xs font-bold uppercase tracking-widest text-amber-300">
-        {status ? (STATUS_STYLE[status]?.label ?? status) : everJoined ? 'Disconnected' : 'Not connected'}
+      <div className={`flex h-16 w-16 items-center justify-center rounded-2xl ${t.iconBox}`}>
+        <StatusIcon className="h-8 w-8" />
+      </div>
+
+      <p className={`text-xs font-bold uppercase tracking-widest ${t.eyebrow}`}>
+        {status ? (STATUS_LABEL[status] ?? status) : everJoined ? 'Disconnected' : 'Not connected'}
       </p>
       <h2 className="text-xl font-bold">{heading}</h2>
-      <p className="max-w-xs text-sm text-slate-300">{message}</p>
+      <p className={`max-w-xs text-sm ${t.muted}`}>{message}</p>
 
       <div className="flex flex-wrap justify-center gap-2 text-xs">
-        <Chip ok={otherInCall} label={otherInCall ? `${otherLabel} in call` : `${otherLabel} not in call`} />
+        <Chip
+          t={t}
+          ok={otherInCall}
+          icon={OtherIcon}
+          label={otherInCall ? `${otherLabel} in call` : `${otherLabel} not in call`}
+        />
         {showOperator && (
-          <Chip ok={operatorInCall} label={operatorInCall ? 'Operator in call' : 'Operator not in call'} />
+          <Chip
+            t={t}
+            ok={operatorInCall}
+            icon={Headset}
+            label={operatorInCall ? 'Operator in call' : 'Operator not in call'}
+          />
         )}
-        <Chip ok={myLocating} label={myLocating ? 'Your GPS live' : 'Your GPS waiting'} />
+        <Chip t={t} ok={myLocating} icon={MapPin} label={myLocating ? 'Your GPS live' : 'Your GPS waiting'} />
       </div>
 
       {!ended && (
         <button
           onClick={onJoin}
           disabled={joining}
-          className="w-full max-w-xs rounded-2xl bg-white px-4 py-3.5 text-sm font-bold text-slate-900 disabled:opacity-60"
+          className={`flex w-full max-w-xs items-center justify-center gap-2 rounded-2xl px-4 py-3.5 text-sm font-bold disabled:opacity-60 ${t.primary}`}
         >
+          {joining ? <Loader2 className="h-4 w-4 animate-spin" /> : <Phone className="h-4 w-4" />}
           {joining ? 'Connecting…' : everJoined ? 'Rejoin call' : 'Join call'}
         </button>
       )}
-      {joinError && <p className="text-xs text-red-300">{joinError}</p>}
+      {joinError && <p className={`text-xs ${t.error}`}>{joinError}</p>}
     </div>
   );
 }
 
 function DefaultCallPanel({
+  t,
   role,
   otherInCall,
   operatorInCall,
   showOperator,
 }: {
+  t: Theme;
   role: Role;
   otherInCall: boolean;
   operatorInCall: boolean;
@@ -557,54 +678,58 @@ function DefaultCallPanel({
   const { localParticipant } = useLocalParticipant();
 
   const otherLabel = role === 'resident' ? 'Responder' : 'Resident';
+  const OtherIcon: LucideIcon = role === 'resident' ? ShieldCheck : Users;
   const connected = state === ConnectionState.Connected;
   const micOn = localParticipant.isMicrophoneEnabled;
 
   return (
     <div className="flex min-h-full flex-col items-center gap-6 px-6 py-10 text-center">
+      <div className={`flex h-16 w-16 items-center justify-center rounded-2xl ${t.iconBox}`}>
+        {connected ? <ShieldCheck className="h-8 w-8" /> : <Loader2 className="h-8 w-8 animate-spin" />}
+      </div>
       <h2 className="text-xl font-bold">{connected ? 'Connected' : 'Connecting…'}</h2>
 
       <div className="flex flex-wrap justify-center gap-2 text-xs">
-        <Chip ok={otherInCall} label={otherInCall ? `${otherLabel} in call` : `${otherLabel} not in call`} />
+        <Chip
+          t={t}
+          ok={otherInCall}
+          icon={OtherIcon}
+          label={otherInCall ? `${otherLabel} in call` : `${otherLabel} not in call`}
+        />
         {showOperator && (
-          <Chip ok={operatorInCall} label={operatorInCall ? 'Operator in call' : 'Operator not in call'} />
+          <Chip
+            t={t}
+            ok={operatorInCall}
+            icon={Headset}
+            label={operatorInCall ? 'Operator in call' : 'Operator not in call'}
+          />
         )}
       </div>
 
-      <div className="flex gap-4">
+      <div className="flex gap-6">
         <button
           onClick={() => localParticipant.setMicrophoneEnabled(!micOn)}
           aria-pressed={!micOn}
-          className={`h-16 w-16 rounded-full text-xs font-bold ${
-            micOn ? 'bg-slate-700 text-white' : 'bg-white text-slate-900'
+          className={`flex h-16 w-16 flex-col items-center justify-center gap-0.5 rounded-full text-[10px] font-bold ${
+            micOn ? t.tabOff : t.tabOn
           }`}
         >
+          {micOn ? <Mic className="h-5 w-5" /> : <MicOff className="h-5 w-5" />}
           {micOn ? 'Mute' : 'Unmute'}
         </button>
         <button
           onClick={() => room.disconnect()}
-          className="h-16 w-16 rounded-full bg-red-600 text-xs font-bold text-white"
+          className="flex h-16 w-16 flex-col items-center justify-center gap-0.5 rounded-full bg-red-600 text-[10px] font-bold text-white"
         >
+          <PhoneOff className="h-5 w-5" />
           End
         </button>
       </div>
 
-      <p className="max-w-xs text-xs text-slate-400">
+      <p className={`max-w-xs text-xs ${t.muted}`}>
         Keep this screen open while you are on the call, so your location keeps sharing.
       </p>
     </div>
-  );
-}
-
-function Chip({ ok, label }: { ok: boolean; label: string }) {
-  return (
-    <span
-      className={`rounded-full border px-3 py-1 font-medium ${
-        ok ? 'border-emerald-500/40 text-emerald-300' : 'border-slate-600 text-slate-400'
-      }`}
-    >
-      {label}
-    </span>
   );
 }
 
@@ -613,6 +738,7 @@ function formatDistance(meters: number) {
 }
 
 function MapPanel({
+  t,
   role,
   mine,
   theirs,
@@ -630,6 +756,7 @@ function MapPanel({
   onRoute,
   onClear,
 }: {
+  t: Theme;
   role: Role;
   mine: LatLng | null;
   theirs: LatLng | null;
@@ -652,28 +779,34 @@ function MapPanel({
 
   return (
     <div className="flex flex-col gap-4 p-4">
-      <CallMap resident={resident} responder={responder} route={routeLine} routeKey={routeKey} />
+      <div className="overflow-hidden rounded-2xl">
+        <CallMap resident={resident} responder={responder} route={routeLine} routeKey={routeKey} />
+      </div>
 
       {!mine && (
-        <p className="text-center text-xs text-amber-300">
+        <p className={`flex items-center justify-center gap-1.5 text-center text-xs ${t.warn}`}>
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
           Fetching your location… keep this screen open.
         </p>
       )}
 
       {canRoute && (
-        <div className="space-y-2 rounded-2xl bg-slate-800 p-3">
+        <div className={`space-y-2 p-3 ${t.surface}`}>
           <div className="flex gap-2">
             <button
               onClick={onRoute}
               disabled={routing}
-              className="flex-1 rounded-xl bg-white py-2.5 text-xs font-bold text-slate-900 disabled:opacity-60"
+              className={`flex flex-1 items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-bold disabled:opacity-60 ${t.primary}`}
             >
-              {routing ? 'Calculating…' : hasRoute ? 'Recalculate route' : 'Route to resident'}
+              <Navigation className="h-4 w-4" />
+              {routing ? 'Calculating…' : hasRoute ? 'Recalculate route' : 'Route to other person'}
             </button>
             {hasRoute && (
               <button
                 onClick={onClear}
-                className="rounded-xl border border-slate-600 px-3 text-xs font-bold text-slate-200"
+                className={`rounded-xl border px-3 text-xs font-bold ${
+                  t.tabOff
+                } border-transparent`}
               >
                 Clear
               </button>
@@ -681,23 +814,23 @@ function MapPanel({
           </div>
 
           {arrivedNotice && (
-            <p className="text-xs text-emerald-300">You've reached the location. Route cleared.</p>
+            <p className={`text-xs ${t.notice}`}>You've reached the location. Route cleared.</p>
           )}
           {hasRoute && remainingM !== null && (
-            <p className="text-xs text-slate-200">{formatDistance(remainingM)} remaining</p>
+            <p className="text-xs font-semibold">{formatDistance(remainingM)} remaining</p>
           )}
           {destMoved && (
-            <p className="text-[11px] text-amber-300">
+            <p className={`text-[11px] ${t.warn}`}>
               The other person has moved. Tap Recalculate for an updated route.
             </p>
           )}
           {indirect && (
-            <p className="text-[11px] text-amber-300">
+            <p className={`text-[11px] ${t.warn}`}>
               This route is much longer than the straight distance. Check the map before following it.
             </p>
           )}
-          {hasRoute && <p className="text-[10px] text-slate-500">Routing by openrouteservice (HeiGIT)</p>}
-          {routeError && <p className="text-xs text-red-300">{routeError}</p>}
+          {hasRoute && <p className={`text-[10px] ${t.muted}`}>Routing by openrouteservice (HeiGIT)</p>}
+          {routeError && <p className={`text-xs ${t.error}`}>{routeError}</p>}
         </div>
       )}
 
