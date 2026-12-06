@@ -261,10 +261,14 @@ export async function getResponderCallToken(
  * Saves the responder's notes and marks their own assigned emergency as resolved,
  * in one update. Setting status to 'resolved' is what ends the resident's call.
  */
+export const RESOLVED_BUCKET = 'resolved-photos';
+const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
+
 export async function resolveEmergency(
   emergencyId: number,
-  notes: string
-): Promise<ActionResult> {
+  notes: string,
+  photo?: File | null
+): Promise<ActionResult<{ resolvedPhoto: string | null }>> {
   const ctx = await requireResponder();
   if (!ctx.ok) return { success: false, error: ctx.error };
   const { responderId } = ctx;
@@ -272,6 +276,15 @@ export async function resolveEmergency(
   const cleaned = notes.trim();
   if (cleaned.length > 5000) {
     return { success: false, error: 'Notes are too long (5000 characters max).' };
+  }
+
+  if (photo && photo.size > 0) {
+    if (!photo.type.startsWith('image/')) {
+      return { success: false, error: 'The file must be an image.' };
+    }
+    if (photo.size > MAX_PHOTO_BYTES) {
+      return { success: false, error: 'Photo is too large (5 MB max).' };
+    }
   }
 
   const admin = await createAdminClient();
@@ -294,10 +307,32 @@ export async function resolveEmergency(
     };
   }
 
-  // 2. Save the result first. If this fails, the call is still active and retryable.
+  // 2. Upload the photo, if one was taken. Unique name, so nothing gets overwritten.
+  let resolvedPhoto: string | null = null;
+  if (photo && photo.size > 0) {
+    const ext = photo.type === 'image/png' ? 'png' : 'jpg';
+    const path = `${responderId}/${emergencyId}-${crypto.randomUUID()}.${ext}`;
+    const bytes = new Uint8Array(await photo.arrayBuffer());
+
+    const { error: upErr } = await admin.storage
+      .from(RESOLVED_BUCKET)
+      .upload(path, bytes, { contentType: photo.type, upsert: false });
+
+    if (upErr) return { success: false, error: `Photo upload failed: ${upErr.message}` };
+    resolvedPhoto = path;
+  }
+
+  // 3. Save notes and photo path to the result row.
+  const resultUpdate: Record<string, unknown> = {
+    responder_notes: cleaned,
+    resolved_by: responderId,
+    resolved_at: now,
+  };
+  if (resolvedPhoto) resultUpdate.resolved_photo = resolvedPhoto;
+
   const { data: result, error: resultErr } = await admin
     .from('tbl_emergency_result')
-    .update({ responder_notes: cleaned, resolved_by: responderId, resolved_at: now })
+    .update(resultUpdate)
     .eq('emergency_req_id', emergencyId)
     .select('id')
     .maybeSingle();
@@ -307,7 +342,7 @@ export async function resolveEmergency(
     return { success: false, error: 'No result record found for this emergency.' };
   }
 
-  // 3. End the resident's call only after the notes are saved.
+  // 4. End the resident's call last.
   const { error: reqErr } = await admin
     .from('tbl_emergency_req')
     .update({ status: 'resolved', updated_at: now })
@@ -318,9 +353,8 @@ export async function resolveEmergency(
   if (reqErr) return { success: false, error: reqErr.message };
 
   revalidatePath(DASHBOARD_PATH);
-  return { success: true };
+  return { success: true, resolvedPhoto };
 }
-
 /**
  * Driving route from the responder's position to the resident's pin.
  * Calculated on the server so the ORS API key never reaches the browser.

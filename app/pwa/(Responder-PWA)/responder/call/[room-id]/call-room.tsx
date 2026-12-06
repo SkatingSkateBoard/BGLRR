@@ -2,7 +2,7 @@
 
 // app/pwa/(Responder-PWA)/responder/call/[room-id]/call-room.tsx
 
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/utils/supabase/client';
@@ -41,8 +41,11 @@ export default function CallRoom({ emergencyId }: { emergencyId: number }) {
   const [coords, setCoords] = useState<LatLng | null>(null);
   const [autoJoin, setAutoJoin] = useState(false);
 
+  // Set while this responder's own resolve is in flight, so the realtime
+  // status change caused by it doesn't show the "ended" screen early.
+  const leavingRef = useRef(false);
+
   // 'autojoin' is set by the dashboard's Join button and used once.
-  // It becomes 'joined' right away, so a refresh doesn't connect again.
   useEffect(() => {
     if (localStorage.getItem(callKey) === 'autojoin') {
       localStorage.setItem(callKey, 'joined');
@@ -50,7 +53,6 @@ export default function CallRoom({ emergencyId }: { emergencyId: number }) {
     }
   }, [callKey]);
 
-  // Called by the shell on Join and Rejoin. Nothing connects on page open.
   const fetchToken = useCallback(async () => {
     const res = await getResponderCallToken(emergencyId);
     return res.success
@@ -58,18 +60,18 @@ export default function CallRoom({ emergencyId }: { emergencyId: number }) {
       : { error: res.error };
   }, [emergencyId]);
 
-  // Saves the notes and resolves in one server call. On success, clear the flag and leave.
-  const handleResolve = async (notes: string) => {
-    const res = await resolveEmergency(emergencyId, notes);
+  const handleResolve = async (notes: string, photo: File | null) => {
+    leavingRef.current = true;
+    const res = await resolveEmergency(emergencyId, notes, photo);
     if (res.success) {
       localStorage.removeItem(callKey);
       router.replace(DASHBOARD);
+    } else {
+      leavingRef.current = false;
     }
     return res;
   };
 
-  // Resident's last saved location, used as a fallback for their pin.
-  // End the view if the emergency leaves 'resolving'.
   useEffect(() => {
     let cancelled = false;
     supabase
@@ -89,6 +91,7 @@ export default function CallRoom({ emergencyId }: { emergencyId: number }) {
         'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'tbl_emergency_req', filter: `id=eq.${emergencyId}` },
         (payload: any) => {
+          if (leavingRef.current) return;
           const row = payload.new ?? {};
           if (row.status !== 'resolving') {
             setEnded('This emergency has ended.');

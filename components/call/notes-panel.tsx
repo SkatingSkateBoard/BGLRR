@@ -1,12 +1,13 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import ResolveConfirm from '@/components/call/resolve-confirmation';
 
 type Result = { success: true } | { success: false; error: string };
 
 type Props = {
   emergencyId: number;
-  onResolve: (notes: string) => Promise<Result>;
+  onResolve: (notes: string, photo: File | null) => Promise<Result>;
 };
 
 export default function NotesPanel({ emergencyId, onResolve }: Props) {
@@ -15,8 +16,7 @@ export default function NotesPanel({ emergencyId, onResolve }: Props) {
   const [draft, setDraft] = useState('');
   const [loaded, setLoaded] = useState(false);
   const [savedAt, setSavedAt] = useState<number | null>(null);
-  const [resolving, setResolving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [showConfirm, setShowConfirm] = useState(false);
 
   // Restore the draft after a reload or app reset.
   useEffect(() => {
@@ -25,12 +25,12 @@ export default function NotesPanel({ emergencyId, onResolve }: Props) {
       setDraft(stored);
       if (stored) setSavedAt(Date.now());
     } catch {
-      // Storage can be blocked (private mode, disabled site data). Notes still work in memory.
+      // Storage can be blocked. Notes still work in memory.
     }
     setLoaded(true);
   }, [storageKey]);
 
-  // Write every change to this device immediately, so nothing is lost if the page closes.
+  // Write every change to this device immediately.
   const handleChange = (value: string) => {
     setDraft(value);
     try {
@@ -41,25 +41,18 @@ export default function NotesPanel({ emergencyId, onResolve }: Props) {
     }
   };
 
-  const handleResolve = async () => {
-    if (!window.confirm('Mark this emergency as resolved? The notes will be saved to the record.')) return;
-
-    setResolving(true);
-    setError(null);
-    const res = await onResolve(draft);
-    setResolving(false);
-
-    if (!res.success) {
-      // Keep the draft on failure so nothing is lost.
-      setError(res.error);
-      return;
+  // ResolveConfirm shows any error inline and stays open on failure,
+  // so the draft is kept either way.
+  const handleConfirm = async (notes: string, photo: File | null) => {
+    const res = await onResolve(notes, photo);
+    if (res.success) {
+      try {
+        localStorage.removeItem(storageKey);
+      } catch {
+        // Nothing to do if storage is unavailable.
+      }
     }
-
-    try {
-      localStorage.removeItem(storageKey);
-    } catch {
-      // Nothing to do if storage is unavailable.
-    }
+    return res;
   };
 
   const savedLabel = savedAt
@@ -76,25 +69,32 @@ export default function NotesPanel({ emergencyId, onResolve }: Props) {
       <textarea
         value={draft}
         onChange={(e) => handleChange(e.target.value)}
-        disabled={resolving || !loaded}
+        disabled={!loaded}
         rows={6}
         placeholder="What you saw, who you spoke to, actions taken…"
         className="w-full rounded-xl bg-slate-900 p-3 text-sm text-white placeholder:text-slate-500 outline-none disabled:opacity-60"
       />
 
-      {error && <p className="mt-2 text-xs text-red-300">{error}</p>}
-
       <button
-        onClick={handleResolve}
-        disabled={resolving || !loaded}
+        type="button"
+        onClick={() => setShowConfirm(true)}
+        disabled={!loaded}
         className="mt-3 w-full rounded-2xl bg-emerald-600 px-4 py-3 text-sm font-bold text-white disabled:opacity-60"
       >
-        {resolving ? 'Resolving…' : 'Mark as resolved'}
+        Mark as resolved
       </button>
 
       <p className="mt-2 text-[11px] text-slate-500">
         Drafts stay on this device. Notes are saved to the record only when you mark the emergency as resolved.
       </p>
+
+      {showConfirm && (
+        <ResolveConfirm
+          notes={draft}
+          onConfirm={handleConfirm}
+          onCancel={() => setShowConfirm(false)}
+        />
+      )}
     </div>
   );
 }
