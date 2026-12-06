@@ -3,7 +3,7 @@ import { createAdminClient } from "@/utils/supabase/server";
 export type Role = "operator" | "responder";
 
 export const TABLES: Record<Role, string> = {
-  operator: "operators",
+  operator: "tbl_operator",
   responder: "tbl_responder",
 };
 
