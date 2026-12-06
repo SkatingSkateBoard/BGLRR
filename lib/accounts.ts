@@ -24,14 +24,14 @@ export type Account = {
 
 // Emails live in Supabase Auth, not in the profile tables.
 async function emailMap(): Promise<Map<string, string | null>> {
-    const supabaseAdmin = createAdminClient();
+  const supabaseAdmin = createAdminClient();
   const { data, error } = await supabaseAdmin.auth.admin.listUsers({ page: 1, perPage: 1000 });
   if (error) throw new Error(error.message);
   return new Map(data.users.map((u) => [u.id, u.email ?? null]));
 }
 
 export async function listAccounts(role: Role): Promise<Account[]> {
-    const supabaseAdmin = createAdminClient();
+  const supabaseAdmin = createAdminClient();
 
   const [{ data, error }, emails] = await Promise.all([
     supabaseAdmin.from(TABLES[role]).select("*").order("id"),
@@ -46,9 +46,9 @@ export async function listAccounts(role: Role): Promise<Account[]> {
 }
 
 export async function getAccount(role: Role, id: number): Promise<Account | null> {
-    const supabaseAdmin = createAdminClient();
+  const supabaseAdmin = createAdminClient();
 
-    const { data, error } = await supabaseAdmin
+  const { data, error } = await supabaseAdmin
     .from(TABLES[role])
     .select("*")
     .eq("id", id)

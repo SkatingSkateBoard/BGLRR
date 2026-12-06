@@ -110,12 +110,8 @@ export default function CreateAccountPage() {
               </label>
               <input id="surname" name="surname" required={isResponder} className={inputClass} />
             </div>
-            <div>
-              <label htmlFor="username" className={labelClass}>Username</label>
-              <input id="username" name="username" placeholder="Auto-generated if empty" className={inputClass} />
-            </div>
             {isResponder && (
-              <div className="sm:col-span-2">
+              <div>
                 <label htmlFor="branch" className={labelClass}>
                   Branch <span className="text-red-600">*</span>
                 </label>

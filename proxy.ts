@@ -50,7 +50,7 @@ export async function proxy(request: NextRequest) {
       case 'operator':
         return '/operator/dashboard'
       case 'admin':
-        return '/admin/create'
+        return '/admin'
       default:
         return '/unauthorized'
     }
