@@ -1,6 +1,7 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { createPortal } from 'react-dom';
 
 type Props = {
   notes: string;
@@ -10,21 +11,39 @@ type Props = {
 
 export default function ResolveConfirm({ notes, onConfirm, onCancel }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const [mounted, setMounted] = useState(false);
   const [photo, setPhoto] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const onPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  // Portals need the DOM, so render only after mount.
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  // Stop the page behind the sheet from scrolling.
+  useEffect(() => {
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, []);
+
+  // Free the preview URL when it changes or the sheet closes.
+  useEffect(() => {
+    if (!preview) return;
+    return () => URL.revokeObjectURL(preview);
+  }, [preview]);
+
+  const onPick = (e: ChangeEvent<HTMLInputElement>) => {
     const raw = e.target.files?.[0];
+    e.target.value = ''; // lets the same file be picked again
     if (!raw) return;
-    try {
-      setPhoto(raw);
-      setPreview(URL.createObjectURL(raw));
-      setError(null);
-    } catch {
-      setError('Could not process that photo. Try again.');
-    }
+    setPhoto(raw);
+    setPreview(URL.createObjectURL(raw));
+    setError(null);
   };
 
   const confirm = async () => {
@@ -37,44 +56,53 @@ export default function ResolveConfirm({ notes, onConfirm, onCancel }: Props) {
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-end bg-black/60 p-4">
-      <div className="w-full rounded-2xl bg-white p-5 text-slate-900">
-        <h2 className="text-lg font-bold">Mark this emergency as resolved?</h2>
-        <p className="mt-1 text-sm text-slate-600">
-          The resident's call will end. You can add a photo of the cleared scene first.
-        </p>
+  if (!mounted) return null;
 
-        <input
-          ref={inputRef}
-          type="file"
-          accept="image/*"
-          capture="environment"
-          className="hidden"
-          onChange={onPick}
-        />
+  return createPortal(
+    <div className="fixed inset-0 z-[10000] flex items-end justify-center bg-black/60">
+      <div className="flex max-h-[90dvh] w-full max-w-md flex-col rounded-t-2xl bg-white text-slate-900 shadow-2xl">
+        <div className="overflow-y-auto p-5">
+          <h2 className="text-lg font-bold">Mark this emergency as resolved?</h2>
+          <p className="mt-1 text-sm text-slate-600">
+            The resident&apos;s call will end. You can add a photo of the cleared scene first.
+          </p>
 
-        {preview ? (
-          <img src={preview} alt="Resolved scene" className="mt-4 w-full rounded-xl" />
-        ) : null}
+          <input
+            ref={inputRef}
+            type="file"
+            accept="image/jpeg,image/png"
+            capture="environment"
+            className="hidden"
+            onChange={onPick}
+          />
 
-        <button
-          type="button"
-          onClick={() => inputRef.current?.click()}
-          disabled={busy}
-          className="mt-4 w-full rounded-xl border border-slate-300 px-4 py-3 text-sm font-semibold"
-        >
-          {photo ? 'Retake photo' : 'Take photo (optional)'}
-        </button>
+          {preview && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={preview}
+              alt="Resolved scene"
+              className="mt-4 max-h-56 w-full rounded-xl bg-slate-100 object-contain"
+            />
+          )}
 
-        {error ? <p className="mt-3 text-sm text-red-600">{error}</p> : null}
+          <button
+            type="button"
+            onClick={() => inputRef.current?.click()}
+            disabled={busy}
+            className="mt-4 w-full rounded-xl border border-slate-300 px-4 py-3 text-sm font-semibold disabled:opacity-60"
+          >
+            {photo ? 'Retake photo' : 'Take photo (optional)'}
+          </button>
 
-        <div className="mt-5 flex gap-3">
+          {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
+        </div>
+
+        <div className="flex gap-3 border-t border-slate-200 p-5 pb-[calc(env(safe-area-inset-bottom)+1.25rem)]">
           <button
             type="button"
             onClick={onCancel}
             disabled={busy}
-            className="flex-1 rounded-xl border border-slate-300 px-4 py-3 text-sm font-semibold"
+            className="flex-1 rounded-xl border border-slate-300 px-4 py-3 text-sm font-semibold disabled:opacity-60"
           >
             Cancel
           </button>
@@ -88,6 +116,7 @@ export default function ResolveConfirm({ notes, onConfirm, onCancel }: Props) {
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

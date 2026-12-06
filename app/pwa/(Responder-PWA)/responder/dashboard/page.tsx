@@ -278,21 +278,20 @@ export default function ResponderDashboardPage() {
 
   // Saves the notes and resolves in one server call. NotesPanel shows any error
   // inline and keeps the draft if this fails.
-  const handleResolve = async (notes: string) => {
-    if (!active) return { success: false as const, error: 'No active emergency.' };
-    const id = active.id;
-    setBusyId(id);
-    setBanner(null);
-    const res = await resolveEmergency(id, notes);
-    setBusyId(null);
-    if (res.success) {
-      localStorage.removeItem(callKey(id));
-      setBanner({ type: 'success', text: `Emergency #${id} marked as resolved.` });
-      await load();
-    }
-    return res;
-  };
-
+ const handleResolve = async (notes: string, photo: File | null) => {
+  if (!active) return { success: false as const, error: 'No active emergency.' };
+  const id = active.id;
+  setBusyId(id);
+  setBanner(null);
+  const res = await resolveEmergency(id, notes, photo);
+  setBusyId(null);
+  if (res.success) {
+    localStorage.removeItem(callKey(id));
+    setBanner({ type: 'success', text: `Emergency #${id} marked as resolved.` });
+    await load();
+  }
+  return res;
+};
   // Tapping Join is the only way into the call from here. It marks the assignment
   // so the call page connects once and later visits go straight to the call.
   const handleJoin = (id: number) => {
@@ -401,9 +400,10 @@ export default function ResponderDashboardPage() {
 function ActiveAssignment({
   emergency,
   onResolve,
+  
 }: {
   emergency: EmergencyRow;
-  onResolve: (notes: string) => Promise<{ success: true } | { success: false; error: string }>;
+  onResolve: (notes: string, photo: File | null) => Promise<{ success: true } | { success: false; error: string }>;
 }) {
   const coords =
     emergency.current_latitude != null && emergency.current_longitude != null

@@ -10,7 +10,10 @@ import { createClient, createAdminClient } from '@/utils/supabase/server';
 
 const DASHBOARD_PATH = '/pwa/responder/dashboard';
 const PHOTO_BUCKET = 'emergency-photos';
+const RESOLVED_BUCKET = 'resolved-photos';
 const SIGNED_URL_TTL = 60 * 60; // 1 hour
+const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
+const MAX_NOTES_LENGTH = 5000;
 
 const EMERGENCY_FIELDS =
   'id, resident_id, category, status, resident_description, photo_emergency, current_latitude, current_longitude, created_at, active_at, updated_at, responder_id';
@@ -41,7 +44,6 @@ type ResponderContext =
 /**
  * Resolves the tbl_responder row for the signed-in user.
  * ASSUMPTION: tbl_responder has a `user_id` (uuid) column matching auth.users.id.
- * Change the .eq() below if your link column is named differently.
  */
 async function requireResponder(): Promise<ResponderContext> {
   const supabase = await createClient();
@@ -87,7 +89,7 @@ async function signPhotoUrls<T extends { photo_emergency: string | null }>(
   const toSign = [...new Set(paths.filter((p): p is string => !!p))];
   if (toSign.length === 0) return rows;
 
-  const admin = await createAdminClient();
+  const admin = createAdminClient();
   const { data, error } = await admin.storage
     .from(PHOTO_BUCKET)
     .createSignedUrls(toSign, SIGNED_URL_TTL);
@@ -159,10 +161,10 @@ export async function claimEmergency(
   const ctx = await requireResponder();
   if (!ctx.ok) return { success: false, error: ctx.error };
   const { responderId } = ctx;
-  const supabaseAdmin = await createAdminClient();
+  const admin = createAdminClient();
 
   // One active assignment per responder.
-  const { count, error: countErr } = await supabaseAdmin
+  const { count, error: countErr } = await admin
     .from('tbl_emergency_req')
     .select('id', { count: 'exact', head: true })
     .eq('responder_id', responderId)
@@ -177,7 +179,7 @@ export async function claimEmergency(
   }
 
   const now = new Date().toISOString();
-  const { data, error } = await supabaseAdmin
+  const { data, error } = await admin
     .from('tbl_emergency_req')
     .update({
       status: 'resolving',
@@ -258,12 +260,11 @@ export async function getResponderCallToken(
 }
 
 /**
- * Saves the responder's notes and marks their own assigned emergency as resolved,
- * in one update. Setting status to 'resolved' is what ends the resident's call.
+ * Saves the responder's notes, optionally uploads a scene photo, and marks their
+ * own assigned emergency as resolved. Setting status to 'resolved' is what ends
+ * the resident's call, so it runs last: if an earlier step fails, the call stays
+ * active and the responder can retry.
  */
-const RESOLVED_BUCKET = 'resolved-photos';
-const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
-
 export async function resolveEmergency(
   emergencyId: number,
   notes: string,
@@ -274,20 +275,21 @@ export async function resolveEmergency(
   const { responderId } = ctx;
 
   const cleaned = notes.trim();
-  if (cleaned.length > 5000) {
-    return { success: false, error: 'Notes are too long (5000 characters max).' };
+  if (cleaned.length > MAX_NOTES_LENGTH) {
+    return { success: false, error: `Notes are too long (${MAX_NOTES_LENGTH} characters max).` };
   }
 
-  if (photo && photo.size > 0) {
+  const hasPhoto = !!photo && photo.size > 0;
+  if (hasPhoto) {
     if (!photo.type.startsWith('image/')) {
       return { success: false, error: 'The file must be an image.' };
     }
     if (photo.size > MAX_PHOTO_BYTES) {
-      return { success: false, error: 'Photo is too large (5 MB max).' };
+      return { success: false, error: 'Photo is too large (10 MB max).' };
     }
   }
 
-  const admin = await createAdminClient();
+  const admin = createAdminClient();
   const now = new Date().toISOString();
 
   // 1. Ownership check: this responder must hold this active emergency.
@@ -307,9 +309,9 @@ export async function resolveEmergency(
     };
   }
 
-  // 2. Upload the photo, if one was taken. Unique name, so nothing gets overwritten.
+  // 2. Upload the photo, if one was taken. The random UUID keeps names unique.
   let resolvedPhoto: string | null = null;
-  if (photo && photo.size > 0) {
+  if (hasPhoto) {
     const ext = photo.type === 'image/png' ? 'png' : 'jpg';
     const path = `${responderId}/${emergencyId}-${crypto.randomUUID()}.${ext}`;
     const bytes = new Uint8Array(await photo.arrayBuffer());
@@ -355,6 +357,7 @@ export async function resolveEmergency(
   revalidatePath(DASHBOARD_PATH);
   return { success: true, resolvedPhoto };
 }
+
 /**
  * Driving route from the responder's position to the resident's pin.
  * Calculated on the server so the ORS API key never reaches the browser.
