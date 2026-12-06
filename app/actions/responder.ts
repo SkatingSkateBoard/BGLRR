@@ -261,7 +261,7 @@ export async function getResponderCallToken(
  * Saves the responder's notes and marks their own assigned emergency as resolved,
  * in one update. Setting status to 'resolved' is what ends the resident's call.
  */
-export const RESOLVED_BUCKET = 'resolved-photos';
+const RESOLVED_BUCKET = 'resolved-photos';
 const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
 
 export async function resolveEmergency(
