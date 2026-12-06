@@ -41,6 +41,61 @@ type ResponderContext =
   | { ok: true; supabase: Awaited<ReturnType<typeof createClient>>; responderId: number }
   | { ok: false; error: string };
 
+const RESIDENT_FIELDS = 'id, first_name, middle_name,last_name, phone_number'; // replace with your real columns
+
+export type AssignmentDetails = {
+  operatorNotes: string | null;
+  resident: { name: string; contact: string | null } | null;
+};
+
+export async function getAssignmentDetails(
+  emergencyId: number
+): Promise<ActionResult<{ details: AssignmentDetails }>> {
+  const ctx = await requireResponder();
+  if (!ctx.ok) return { success: false, error: ctx.error };
+  const { responderId } = ctx;
+  const admin = createAdminClient();
+
+  const { data: req, error: reqErr } = await admin
+    .from('tbl_emergency_req')
+    .select('id, resident_id')
+    .eq('id', emergencyId)
+    .eq('responder_id', responderId)
+    .eq('status', 'resolving')
+    .maybeSingle();
+
+  if (reqErr) return { success: false, error: reqErr.message };
+  if (!req) return { success: false, error: 'Not assigned to this emergency.' };
+
+  const [resultRes, residentRes] = await Promise.all([
+    admin
+      .from('tbl_emergency_result')
+      .select('operator_notes')
+      .eq('emergency_req_id', emergencyId)
+      .maybeSingle(),
+    req.resident_id
+      ? admin.from('tbl_resident').select(RESIDENT_FIELDS).eq('id', req.resident_id).maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
+  ]);
+
+  if (resultRes.error) return { success: false, error: resultRes.error.message };
+  if (residentRes.error) return { success: false, error: residentRes.error.message };
+
+  const r = residentRes.data as
+    | { first_name: string | null; last_name: string | null; contact_number: string | null }
+    | null;
+
+  const name = r ? [r.first_name, r.last_name].filter(Boolean).join(' ') : '';
+
+  return {
+    success: true,
+    details: {
+      operatorNotes: resultRes.data?.operator_notes ?? null,
+      resident: r ? { name: name || 'Unnamed resident', contact: r.contact_number } : null,
+    },
+  };
+}
+
 /**
  * Resolves the tbl_responder row for the signed-in user.
  * ASSUMPTION: tbl_responder has a `user_id` (uuid) column matching auth.users.id.

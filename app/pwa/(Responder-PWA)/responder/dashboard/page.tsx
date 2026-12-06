@@ -1,7 +1,8 @@
 'use client';
 
 // app/pwa/(Responder-PWA)/responder/dashboard/page.tsx
-// Dashboard with dispatch alerts (push, sound, hidden-tab notification) and notes on the active assignment.
+// Dispatch alerts, the standby queue, and the active assignment with operator
+// notes, resident details, a copy-link map pin, and live location from claim onward.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -9,15 +10,19 @@ import { createClient } from '@/utils/supabase/client';
 import { savePushSubscription } from '@/app/actions/notify';
 import {
   claimEmergency,
+  getAssignmentDetails,
   getStandbyAndActiveEmergencies,
   resolveEmergency,
+  type AssignmentDetails,
   type EmergencyRow,
 } from '@/app/actions/responder';
 import { logout } from '@/app/actions/auth';
 import NotesPanel from '@/components/call/notes-panel';
+import ResponderLocationShare from '@/components/responder-comps/responder-location';
 
 type Banner = { type: 'success' | 'error'; text: string } | null;
 type PushStatus = 'checking' | 'subscribed' | 'unsubscribed' | 'denied' | 'unsupported' | 'insecure';
+type ResolveResult = { success: true } | { success: false; error: string };
 
 const VIBRATION_PATTERN = [250, 100, 250, 100, 250, 400, 700, 150, 700];
 
@@ -68,6 +73,7 @@ export default function ResponderDashboardPage() {
 
   const [standby, setStandby] = useState<EmergencyRow[]>([]);
   const [active, setActive] = useState<EmergencyRow | null>(null);
+  const [details, setDetails] = useState<AssignmentDetails | null>(null);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [banner, setBanner] = useState<Banner>(null);
@@ -102,8 +108,22 @@ export default function ResponderDashboardPage() {
     activeIdRef.current = activeId;
   }, [activeId]);
 
+  // Operator notes and resident details, loaded once per assignment.
+  useEffect(() => {
+    if (activeId === null) {
+      setDetails(null);
+      return;
+    }
+    let cancelled = false;
+    getAssignmentDetails(activeId).then((res) => {
+      if (!cancelled) setDetails(res.success ? res.details : null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeId]);
+
   // Responders who already joined this assignment on this device go straight back to the call.
-  // Claiming alone does not redirect: the flag is only set by the Join button.
   useEffect(() => {
     if (loading || activeId === null) return;
     const state = localStorage.getItem(callKey(activeId));
@@ -113,7 +133,7 @@ export default function ResponderDashboardPage() {
     }
   }, [activeId, loading, router]);
 
-  // Initial load + check the current push subscription state.
+  // Initial load + push subscription state.
   useEffect(() => {
     load();
 
@@ -139,8 +159,7 @@ export default function ResponderDashboardPage() {
     };
   }, [load]);
 
-  // Realtime: keeps the queue in sync, plays the alert and shows a local
-  // notification when an emergency goes on standby, and patches live coordinates.
+  // Realtime: queue sync, standby alerts, and live coordinate patches on the active assignment.
   useEffect(() => {
     const channel = supabase
       .channel('responder-dashboard')
@@ -175,7 +194,7 @@ export default function ResponderDashboardPage() {
             }
           }
 
-          // Live coordinate pings on the active assignment: patch in place.
+          // Resident pin updates on the active assignment: patch in place.
           if (
             payload.eventType === 'UPDATE' &&
             currentActiveId !== null &&
@@ -269,31 +288,32 @@ export default function ResponderDashboardPage() {
     const res = await claimEmergency(id);
     setBanner(
       res.success
-        ? { type: 'success', text: `You claimed Emergency #${id}.` }
+        ? { type: 'success', text: `You claimed Emergency #${id}. Your location is now shared with the resident.` }
         : { type: 'error', text: res.error }
     );
     await load();
     setBusyId(null);
   };
 
-  // Saves the notes and resolves in one server call. NotesPanel shows any error
-  // inline and keeps the draft if this fails.
- const handleResolve = async (notes: string, photo: File | null) => {
-  if (!active) return { success: false as const, error: 'No active emergency.' };
-  const id = active.id;
-  setBusyId(id);
-  setBanner(null);
-  const res = await resolveEmergency(id, notes, photo);
-  setBusyId(null);
-  if (res.success) {
-    localStorage.removeItem(callKey(id));
-    setBanner({ type: 'success', text: `Emergency #${id} marked as resolved.` });
-    await load();
-  }
-  return res;
-};
-  // Tapping Join is the only way into the call from here. It marks the assignment
-  // so the call page connects once and later visits go straight to the call.
+  // Saves notes, the optional scene photo, and resolves. NotesPanel's confirm
+  // sheet shows any error and keeps the draft if this fails.
+  const handleResolve = async (notes: string, photo: File | null): Promise<ResolveResult> => {
+    if (!active) return { success: false, error: 'No active emergency.' };
+    const id = active.id;
+    setBusyId(id);
+    setBanner(null);
+    const res = await resolveEmergency(id, notes, photo);
+    setBusyId(null);
+    if (res.success) {
+      localStorage.removeItem(callKey(id));
+      setBanner({ type: 'success', text: `Emergency #${id} marked as resolved.` });
+      await load();
+    }
+    return res;
+  };
+
+  // Join is the only way into the call. It marks the assignment so the call page
+  // connects once and later visits go straight to the call.
   const handleJoin = (id: number) => {
     localStorage.setItem(callKey(id), 'autojoin');
     router.push(`/pwa/responder/call/emergency-${id}`);
@@ -330,9 +350,7 @@ export default function ResponderDashboardPage() {
               <h2 className="text-sm font-bold">Dispatch alerts</h2>
               <p className="text-xs text-slate-500">Get alerted when an emergency goes on standby.</p>
             </div>
-            <span
-              className={`rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset ${STATUS_STYLES[pushStatus]}`}
-            >
+            <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset ${STATUS_STYLES[pushStatus]}`}>
               {STATUS_LABEL[pushStatus]}
             </span>
           </div>
@@ -375,7 +393,11 @@ export default function ResponderDashboardPage() {
         {loading ? (
           <p className="text-sm text-slate-500">Loading…</p>
         ) : active ? (
-          <ActiveAssignment emergency={active} onResolve={handleResolve} />
+          <>
+            {/* Shares this responder's GPS from claim onward, not only during the call. */}
+            <ResponderLocationShare key={active.id} emergencyId={active.id} />
+            <ActiveAssignment emergency={active} details={details} onResolve={handleResolve} />
+          </>
         ) : (
           <StandbyList items={standby} busyId={busyId} onClaim={handleClaim} onRefresh={load} />
         )}
@@ -399,11 +421,12 @@ export default function ResponderDashboardPage() {
 
 function ActiveAssignment({
   emergency,
+  details,
   onResolve,
-  
 }: {
   emergency: EmergencyRow;
-  onResolve: (notes: string, photo: File | null) => Promise<{ success: true } | { success: false; error: string }>;
+  details: AssignmentDetails | null;
+  onResolve: (notes: string, photo: File | null) => Promise<ResolveResult>;
 }) {
   const coords =
     emergency.current_latitude != null && emergency.current_longitude != null
@@ -427,48 +450,94 @@ function ActiveAssignment({
         </span>
       </div>
 
-      <p className="text-[15px] leading-relaxed text-slate-700">
-        {emergency.resident_description || 'No description provided.'}
-      </p>
+      {/* Resident details */}
+      <div className="rounded-2xl bg-slate-50 p-4">
+        <h3 className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-slate-500">Resident</h3>
+        <p className="mt-1 text-sm font-semibold text-slate-900">
+          {details?.resident?.name ?? 'Loading…'}
+        </p>
+        {details?.resident?.contact && (
+          <a href={`tel:${details.resident.contact}`} className="mt-1 inline-block text-sm font-semibold text-emerald-700">
+            {details.resident.contact}
+          </a>
+        )}
+        <p className="mt-2 text-[15px] leading-relaxed text-slate-700">
+          {emergency.resident_description || 'No description provided.'}
+        </p>
+      </div>
+
+      {/* Operator notes */}
+      <div className="rounded-2xl bg-slate-50 p-4">
+        <h3 className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-slate-500">Operator notes</h3>
+        <p className="mt-1 whitespace-pre-wrap text-sm text-slate-700">
+          {details === null
+            ? 'Loading…'
+            : details.operatorNotes?.trim() || 'No operator notes.'}
+        </p>
+      </div>
 
       {emergency.photo_emergency && (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={emergency.photo_emergency} alt="Emergency photo" className="h-40 w-full rounded-2xl object-cover" />
+        <img
+          src={emergency.photo_emergency}
+          alt="Emergency photo"
+          className="h-40 w-full rounded-2xl object-cover"
+        />
       )}
 
+      {/* Resident location: the pin from the resident's device, not yours */}
       {coords && (
         <div className="space-y-2.5">
           <div className="flex flex-wrap items-center gap-2 rounded-xl bg-slate-100 px-3 py-2 font-mono text-xs text-slate-700">
-            <span className="font-sans font-semibold text-slate-500">Location</span>
+            <span className="font-sans font-semibold text-slate-500">Resident location</span>
             {coords.lat.toFixed(5)}, {coords.lng.toFixed(5)}
             <span className="font-sans text-slate-400">
               · updated {timeAgo(emergency.updated_at ?? emergency.created_at)}
             </span>
           </div>
-          <div className="grid grid-cols-2 gap-2.5">
-            <a
-              href={`https://www.google.com/maps/dir/?api=1&destination=${coords.lat},${coords.lng}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="rounded-2xl border border-slate-200 bg-white py-3 text-center text-sm font-bold text-slate-800"
-            >
-              Google Maps
-            </a>
-            <a
-              href={`https://waze.com/ul?ll=${coords.lat},${coords.lng}&navigate=yes`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="rounded-2xl border border-slate-200 bg-white py-3 text-center text-sm font-bold text-slate-800"
-            >
-              Waze
-            </a>
-          </div>
+          <CopyMapLink lat={coords.lat} lng={coords.lng} />
         </div>
       )}
 
-      {/* Notes and resolve live here. Keyed by id so each emergency gets its own draft. */}
+      {/* Notes and resolve. Keyed by id so each emergency gets its own draft. */}
       <NotesPanel key={emergency.id} emergencyId={emergency.id} onResolve={onResolve} />
     </section>
+  );
+}
+
+/**
+ * Copies a plain map link to the resident's pin. It does not open navigation
+ * and does not share anything by itself. Paste it only if you need to send
+ * the pin to someone else.
+ */
+function CopyMapLink({ lat, lng }: { lat: number; lng: number }) {
+  const [copied, setCopied] = useState(false);
+  const url = `https://www.google.com/maps?q=${lat},${lng}`;
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      window.prompt('Copy this map link:', url);
+    }
+  };
+
+  return (
+    <div className="space-y-1.5">
+      <button
+        type="button"
+        onClick={copy}
+        className="w-full rounded-2xl border border-slate-200 bg-white py-3 text-sm font-bold text-slate-800"
+      >
+        {copied ? 'Link copied' : 'Copy map link'}
+      </button>
+      <p className="text-[11px] leading-snug text-slate-500">
+        This only copies a map link to the resident&apos;s pin. Paste it into a message if you need to send
+        the location to someone. It does not open navigation or share your position.
+      </p>
+    </div>
   );
 }
 
