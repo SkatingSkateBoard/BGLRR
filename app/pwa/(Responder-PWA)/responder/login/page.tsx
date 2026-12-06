@@ -1,7 +1,7 @@
 "use client";
 
 //actions
-import { login } from "@/app/actions/auth";
+import { operatorOrResponderLogin } from "@/app/actions/auth";
 
 //deps
 import { useState, useEffect } from "react";
@@ -11,7 +11,7 @@ import { useRouter } from "next/navigation";
 export default function ResponderLoginPage() {
   const router = useRouter();
 
-  const [email, setEmail] = useState("");
+  const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -24,7 +24,7 @@ export default function ResponderLoginPage() {
     setError("");
 
     try {
-      const result = await login(email, password);
+      const result = await operatorOrResponderLogin(identifier, password);
 
       if (!result.success) {
         setLoading(false);
@@ -86,13 +86,17 @@ export default function ResponderLoginPage() {
               </p>
             )}
 
-            <label htmlFor="email">Responder Email</label>
+            <label htmlFor="identifier">Responder Email or Username</label>
             <input
               type="text"
-              id="email"
-              placeholder="responder@bglrr.ph"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              id="identifier"
+              name="identifier"
+              placeholder="responder@bglrr.ph or Responder-1"
+              autoComplete="username"
+              autoCapitalize="none"
+              spellCheck={false}
+              value={identifier}
+              onChange={(e) => setIdentifier(e.target.value)}
               required
               className="text-[14px] mb-2 p-2 border border-white rounded-[3vw] md:rounded-xl focus:outline-none w-full h-12 bg-white/20"
             />
@@ -101,7 +105,9 @@ export default function ResponderLoginPage() {
             <input
               type="password"
               id="password"
+              name="password"
               placeholder="Password"
+              autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
