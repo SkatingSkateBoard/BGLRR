@@ -32,6 +32,9 @@ export async function createOperator(formData: FormData): Promise<Result> {
   const email = field(formData, "email").toLowerCase();
   const password = String(formData.get("password") ?? "");
   const username = field(formData, "username") || null;
+  const firstName = field(formData, "first_name") || null;
+  const middleName = field(formData, "middle_name") || null;
+  const surname = field(formData, "surname") || null;
 
   if (!email || password.length < 8) {
     return { success: false, error: "Email and a password of at least 8 characters are required." };
@@ -40,9 +43,13 @@ export async function createOperator(formData: FormData): Promise<Result> {
   const { user, error } = await createAuthUser(email, password, "operator");
   if (!user) return { success: false, error: error! };
 
-  const { error: insertError } = await supabaseAdmin
-    .from("operators")
-    .insert({ user_id: user.id, email, username });
+  const { error: insertError } = await supabaseAdmin.from("operators").insert({
+    user_id: user.id,
+    username,
+    first_name: firstName,
+    middle_name: middleName,
+    surname,
+  });
 
   if (insertError) {
     await supabaseAdmin.auth.admin.deleteUser(user.id);
@@ -56,6 +63,7 @@ export async function createOperator(formData: FormData): Promise<Result> {
 export async function createResponder(formData: FormData): Promise<Result> {
   const email = field(formData, "email").toLowerCase();
   const password = String(formData.get("password") ?? "");
+  const username = field(formData, "username") || null;
   const firstName = field(formData, "first_name");
   const middleName = field(formData, "middle_name") || null;
   const surname = field(formData, "surname");
@@ -73,6 +81,7 @@ export async function createResponder(formData: FormData): Promise<Result> {
 
   const { error: insertError } = await supabaseAdmin.from("tbl_responder").insert({
     user_id: user.id,
+    username,
     first_name: firstName,
     middle_name: middleName,
     surname,
