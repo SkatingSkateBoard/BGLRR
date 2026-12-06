@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Atkinson_Hyperlegible, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
-import { cn } from "@/lib/utils"; // <-- 1. Add this import
+import { cn } from "@/utils/cn"; // <-- 1. Add this import
 import ServiceWorkerUpdater from "@/components/Service-Worker/serviceWorkerUpdater";
 
 //global fonts
