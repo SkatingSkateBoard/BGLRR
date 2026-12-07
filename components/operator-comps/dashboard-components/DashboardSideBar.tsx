@@ -3,6 +3,7 @@
 import * as React from "react";
 import { DynamicIcon, IconName } from "lucide-react/dynamic";
 import { logout } from "@/app/actions/auth";
+import { createClient } from "@/utils/supabase/client";
 import { SideBarItem } from "./SideBarItem";
 import { EmergenciesScreen } from "./Emergencies";
 import { RegisteredScreen } from "./Residents";
@@ -88,9 +89,44 @@ export function DashboardSideBar() {
        `;
 
   // STATES & METHODS
+  const [supabase] = React.useState(createClient);
   const [selected, setSelected] = React.useState<SectionId>("overview");
   const [showProfileMenu, setShowProfileMenu] = React.useState(false);
   const [isLoggingOut, setIsLoggingOut] = React.useState(false);
+  const [operatorName, setOperatorName] = React.useState("Loading...");
+
+  // Load the logged-in operator's name from tbl_operator
+  React.useEffect(() => {
+    let active = true;
+
+    (async () => {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (!user) return;
+
+      const { data, error } = await supabase
+        .from("tbl_operator")
+        .select("first_name, surname")
+        .eq("user_id", user.id)
+        .maybeSingle();
+
+      if (error) {
+        console.error("Error fetching operator name:", error.message);
+        if (active) setOperatorName("Operator");
+        return;
+      }
+
+      if (active) {
+        const name = [data?.first_name, data?.surname].filter(Boolean).join(" ");
+        setOperatorName(name || "Operator");
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [supabase]);
 
   // Replace these with real values once you hook up the data.
   const counts: Record<SectionId, number> = {
@@ -231,11 +267,11 @@ export function DashboardSideBar() {
           )}
           <div className={sideBarProfileContentClass}>
             <img
-              src="/user_icon_white.jpg"
+              src="/user_icon_white.png"
               alt="User Icon"
               className="w-12 h-12 rounded-full mr-1.5"
             />
-            John Doe
+            <span className="truncate">{operatorName}</span>
             <button
               className={sideBarProfileContentButtonClass}
               onClick={() => setShowProfileMenu(!showProfileMenu)}
