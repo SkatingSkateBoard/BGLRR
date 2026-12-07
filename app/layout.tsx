@@ -1,20 +1,8 @@
 import type { Metadata, Viewport } from "next";
-import { Atkinson_Hyperlegible, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
-import { cn } from "@/utils/cn"; // <-- 1. Add this import
+import { cn } from "@/utils/cn";
 import ServiceWorkerUpdater from "@/components/Service-Worker/serviceWorkerUpdater";
-
-//global fonts
-const atkinson = Atkinson_Hyperlegible({
-  variable: "--font-atkinson",
-  subsets: ["latin"],
-  weight: ["400", "700"],
-});
-
-const jetbrainsMono = JetBrains_Mono({
-  variable: "--font-jetbrains-mono",
-  subsets: ["latin"],
-});
+import { inter, atkinson, jetbrainsMono } from "./fonts";
 
 export const metadata: Metadata = {
   title: "BGLRR Frontend",
@@ -34,9 +22,6 @@ export const viewport: Viewport = {
   ],
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
-  interactiveWidget: "overlays-content",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
@@ -46,13 +31,13 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       className={cn(
         "h-full",
         "antialiased",
+        inter.variable,
         atkinson.variable,
-        jetbrainsMono.variable,
-        "font-sans"
+        jetbrainsMono.variable
       )}
     >
       <body className="min-h-full flex flex-col">
-        <ServiceWorkerUpdater /> {/* <-- 2. Add this component */}
+        <ServiceWorkerUpdater />
         {children}
       </body>
     </html>
