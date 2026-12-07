@@ -6,6 +6,14 @@ import { createClient } from "@/utils/supabase/client";
 
 type TranscriptTurn = { role: string; text: string; start: number; end: number };
 
+type PersonName = {
+  first_name: string | null;
+  middle_name: string | null;
+  surname?: string | null;
+  last_name?: string | null;
+  suffix?: string | null;
+};
+
 type EmergencyResultRow = {
   id: number;
   resident_id: number;
@@ -21,27 +29,63 @@ type EmergencyResultRow = {
     status: string | null;
     created_at: string | null;
     updated_at: string | null;
+    operator: PersonName | null;
   } | null;
+  responder: PersonName | null;
+  resident: PersonName | null;
 };
 
 type Tab = "All" | "Resolved" | "Cancelled";
 type DetailTab = "General" | "Timeline" | "Map";
-type SortKey = "newest" | "oldest";
+type SortKey = "latest" | "oldest" | "logAsc" | "logDesc";
 
 const TABS: Tab[] = ["All", "Resolved", "Cancelled"];
 const DETAIL_TABS: DetailTab[] = ["General", "Timeline", "Map"];
 const SORTS: { key: SortKey; label: string }[] = [
-  { key: "newest", label: "Newest first" },
+  { key: "latest", label: "Latest first" },
   { key: "oldest", label: "Oldest first" },
+  { key: "logDesc", label: "Log ID descending" },
+  { key: "logAsc", label: "Log ID ascending" },
 ];
-const COLS = "grid grid-cols-[0.8fr_1fr_1.5fr_1.5fr] gap-4";
+
+// Row columns. The header and every row use the same grid, so they line up.
+const COLS = "grid grid-cols-[0.9fr_0.9fr_1.6fr_1.2fr] gap-4 items-center";
 const CARD = "flex flex-col bg-white border-2 border-gray-200 p-5 rounded-sm min-h-0";
+const LIST_CARD = "flex flex-col flex-1 min-h-0 bg-white border-2 border-gray-200 rounded-sm overflow-hidden";
 const SUB_CARD = "flex flex-col gap-1 rounded-lg border border-indigo-100 bg-indigo-50/60 p-4 text-gray-500";
-// Scrolls without the classic scrollbar (and its arrow buttons)
-const SCROLL = "overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden";
+// Visible but slim scrollbar with an indigo thumb, no arrow buttons.
+// It only shows when the content actually overflows.
+const SCROLL =
+  "overflow-y-auto [scrollbar-width:thin] [scrollbar-color:#a5b4fc_transparent] " +
+  "[&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-track]:bg-transparent " +
+  "[&::-webkit-scrollbar-thumb]:bg-indigo-300 [&::-webkit-scrollbar-thumb]:rounded-full " +
+  "[&::-webkit-scrollbar-thumb:hover]:bg-indigo-400 [&::-webkit-scrollbar-button]:hidden";
 const TZ = "Asia/Manila";
 
 const isCancelled = (r: EmergencyResultRow) => r.tbl_emergency_req?.status === "cancelled";
+
+const recordDate = (r: EmergencyResultRow) =>
+  (isCancelled(r) ? r.tbl_emergency_req?.updated_at : r.resolved_at) ?? null;
+
+const joinName = (...parts: (string | null | undefined)[]) =>
+  parts.filter(Boolean).join(" ") || "—";
+
+const resolverName = (r: EmergencyResultRow) => {
+  const p = r.responder;
+  return p ? joinName(p.first_name, p.middle_name, p.surname) : "Unassigned";
+};
+
+const operatorName = (r: EmergencyResultRow) => {
+  const p = r.tbl_emergency_req?.operator;
+  return p ? joinName(p.first_name, p.middle_name, p.surname) : "Unassigned";
+};
+
+const residentName = (r: EmergencyResultRow) => {
+  const p = r.resident;
+  return p
+    ? joinName(p.first_name, p.middle_name, p.last_name, p.suffix)
+    : `Resident #${r.resident_id}`;
+};
 
 const formatTime = (sec: number) =>
   `${Math.floor(sec / 60)}:${Math.floor(sec % 60).toString().padStart(2, "0")}`;
@@ -69,16 +113,13 @@ const formatClock = (iso: string | null | undefined) =>
     ? new Date(iso).toLocaleTimeString("en-PH", { timeZone: TZ, hour: "numeric", minute: "2-digit", hour12: true })
     : "—";
 
-const addSeconds = (iso: string | null | undefined, sec: number) =>
-  iso ? new Date(new Date(iso).getTime() + sec * 1000).toISOString() : null;
-
 export function HistoryPage() {
   const [supabase] = useState(createClient);
   const [records, setRecords] = useState<EmergencyResultRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<Tab>("All");
-  const [sortBy, setSortBy] = useState<SortKey>("newest");
+  const [sortBy, setSortBy] = useState<SortKey>("latest");
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(8);
@@ -94,7 +135,7 @@ export function HistoryPage() {
     supabase
       .from("tbl_emergency_result")
       .select(
-        "id, resident_id, emergency_req_id, operator_notes, responder_notes, resolved_by, resolved_at, audio_path, summary, call_transcript, tbl_emergency_req ( status, created_at, updated_at )"
+        "id, resident_id, emergency_req_id, operator_notes, responder_notes, resolved_by, resolved_at, audio_path, summary, call_transcript, tbl_emergency_req ( status, created_at, updated_at, operator:tbl_operator!operator_id ( first_name, middle_name, surname ) ), responder:tbl_responder!resolved_by ( first_name, middle_name, surname ), resident:tbl_resident!resident_id ( first_name, middle_name, last_name, suffix )"
       )
       .order("id", { ascending: false })
       .then(({ data, error }) => {
@@ -111,14 +152,32 @@ export function HistoryPage() {
       if (tab === "Resolved" && (!r.resolved_at || isCancelled(r))) return false;
       if (tab === "Cancelled" && !isCancelled(r)) return false;
       if (!q) return true;
-      return [r.id, r.emergency_req_id, r.resident_id, r.summary, r.resolved_by].some(
-        (v) => v != null && String(v).toLowerCase().includes(q)
-      );
+      return [
+        r.id,
+        r.emergency_req_id,
+        r.summary,
+        resolverName(r),
+        operatorName(r),
+        residentName(r),
+      ].some((v) => v != null && String(v).toLowerCase().includes(q));
     });
 
+    const time = (r: EmergencyResultRow) => new Date(recordDate(r) ?? 0).getTime();
     const sorted = [...rows];
-    if (sortBy === "oldest") sorted.sort((a, b) => a.id - b.id);
-    else sorted.sort((a, b) => b.id - a.id);
+
+    switch (sortBy) {
+      case "latest":
+        sorted.sort((a, b) => time(b) - time(a));
+        break;
+      case "oldest":
+        sorted.sort((a, b) => time(a) - time(b));
+        break;
+      case "logAsc":
+        sorted.sort((a, b) => a.id - b.id);
+        break;
+      default:
+        sorted.sort((a, b) => b.id - a.id);
+    }
 
     return sorted;
   }, [records, query, tab, sortBy]);
@@ -247,19 +306,18 @@ export function HistoryPage() {
           </div>
         </div>
 
-        <div className={`${CARD} flex-1`}>
-          <div className={`${COLS} h-10 items-center text-gray-400 border-b-2 border-gray-100 shrink-0`}>
-            {/* do NOT change the grid-col sizes (formatting reason) ^^^ */}
+        <div className={LIST_CARD}>
+          <div className={`${COLS} h-11 px-5 text-sm text-gray-400 border-b border-gray-200 shrink-0`}>
             <p>Date</p>
             <p>Log ID / Req ID</p>
             <p>Incident Summary</p>
-            <p>Resolved by</p>
+            <p className="text-right">Resolved by</p>
           </div>
 
           <div
             ref={listRef}
             onWheel={handleWheel}
-            className={`${SCROLL} flex flex-col w-[calc(100%+47px)] -ml-[30px] pl-[27px] pr-5 divide-y divide-gray-200 min-h-0 flex-1`}
+            className={`${SCROLL} flex flex-col divide-y divide-gray-200 min-h-0 flex-1`}
           >
             {loading && <p className="py-16 text-center text-gray-400">Loading emergency history...</p>}
             {!loading && pageItems.length === 0 && (
@@ -401,7 +459,7 @@ function SortMenu({
       {open && (
         <>
           <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
-          <div className="absolute right-0 top-full mt-2 w-44 z-50 bg-white border border-gray-200 rounded-lg shadow-lg p-1">
+          <div className="absolute right-0 top-full mt-2 w-52 z-50 bg-white border border-gray-200 rounded-lg shadow-lg p-1">
             <p className="px-3 py-1.5 text-[11px] font-bold uppercase tracking-wide text-gray-400">
               Sort by
             </p>
@@ -439,28 +497,25 @@ function HistoryItem({
   onSelect: (id: number) => void;
 }) {
   const firstLine = row.summary?.split("\n")[0].replace("INCIDENT:", "").trim() || "Pending summary";
-  const dateValue = isCancelled(row) ? row.tbl_emergency_req?.updated_at : row.resolved_at;
 
   return (
     <button
       onClick={() => onSelect(row.id)}
-      className={`${COLS} items-center py-3 shrink-0 w-full text-left text-gray-600 cursor-pointer hover:bg-gray-50 ${
-        isSelected
-          ? "relative bg-indigo-50 before:content-[''] before:absolute before:inset-y-0 before:-left-[19px] before:w-[5px] before:bg-indigo-700"
-          : ""
+      className={`${COLS} w-full px-5 py-4 shrink-0 text-left text-gray-600 cursor-pointer hover:bg-gray-50 ${
+        isSelected ? "bg-indigo-50/70 shadow-[inset_4px_0_0_0_var(--color-indigo-600)]" : ""
       }`}
     >
-      <p className="whitespace-nowrap">{formatDate(dateValue)}</p>
+      <p className="whitespace-nowrap text-gray-600">{formatDate(recordDate(row))}</p>
       <div className="flex flex-col min-w-0">
-        <p className="truncate">#{row.id}</p>
+        <p className="truncate">Log #{row.id}</p>
         <p className="truncate text-gray-400">Req #{row.emergency_req_id}</p>
       </div>
       <div className="flex flex-col min-w-0">
         <p className="truncate font-semibold text-gray-700">{firstLine}</p>
-        <p className="truncate text-gray-400">{row.operator_notes || `Resident #${row.resident_id}`}</p>
+        <p className="truncate text-gray-400">{row.operator_notes || residentName(row)}</p>
       </div>
-      <div className="flex flex-col min-w-0">
-        <p className="truncate">{row.resolved_by || "Unassigned"}</p>
+      <div className="flex flex-col items-end text-right min-w-0">
+        <p className="truncate max-w-full">{resolverName(row)}</p>
         <p className="truncate text-gray-400">Ref #{row.id}</p>
       </div>
     </button>
@@ -475,10 +530,7 @@ function HistoryDetails({
   onRequestDelete: () => void;
 }) {
   const [tab, setTab] = useState<DetailTab>("General");
-  const turns = row.call_transcript ?? [];
-  const last = turns.at(-1);
   const created = row.tbl_emergency_req?.created_at;
-  const callEnded = last ? addSeconds(created, last.end) : null;
 
   return (
     <div className="w-full h-full min-h-0 flex flex-col gap-3">
@@ -516,8 +568,9 @@ function HistoryDetails({
       </div>
 
       <div className="flex flex-col gap-2 text-[14px] text-gray-700 shrink-0">
-        <p><span className="font-semibold text-indigo-950">Resident</span>: #{row.resident_id}</p>
-        <p><span className="font-semibold text-indigo-950">Resolved by</span>: {row.resolved_by || "Unassigned"}</p>
+        <p><span className="font-semibold text-indigo-950">Resident</span>: {residentName(row)}</p>
+        <p><span className="font-semibold text-indigo-950">Operator</span>: {operatorName(row)}</p>
+        <p><span className="font-semibold text-indigo-950">Responder</span>: {resolverName(row)}</p>
       </div>
 
       <hr className="border-gray-200 border-t my-4 shrink-0" />
@@ -555,7 +608,7 @@ function HistoryDetails({
               <span className="font-semibold text-indigo-950">Call started</span>: {formatClock(created)}
             </p>
             <p>
-              <span className="font-semibold text-indigo-950">Call ended</span>: {formatDateTime(callEnded)}
+              <span className="font-semibold text-indigo-950">Call ended</span>: {formatClock(row.resolved_at)}
             </p>
             <p>
               <span className="font-semibold text-indigo-950">Resolved at</span>:{" "}
