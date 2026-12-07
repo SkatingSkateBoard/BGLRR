@@ -214,7 +214,7 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
 
   // Order: finalize the recording, save the record with the notes, alert responders,
   // then transcribe. Responders see the record before they're alerted.
-  const handleNotify = async () => {
+    const handleNotify = async () => {
     if (busy || notified) return;
     setBusy("notify");
     setError(null);
@@ -231,9 +231,13 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
       const res = await notifyResponder(requestId);
       if (!res.success) throw new Error(res.error ?? "Unknown error");
 
-      if (storagePath) {
-        step = "Processing the recording";
-        await processCallRecording(requestId, storagePath);
+      // Triggers Next.js `after()` on the server and returns immediately
+         if (storagePath) {
+        step = "Scheduling recording processing";
+        const proc = await processCallRecording(requestId, storagePath);
+        if (!proc.success) {
+          console.error("Failed to schedule background recording job:", proc.error);
+        }
       }
 
       await clear().catch((e) => console.error("Local cleanup failed:", e));
@@ -253,6 +257,51 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
       setBusy(null);
     }
   };
+    useEffect(() => {
+    if (busy !== "notify") return;
+    const warnBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener("beforeunload", warnBeforeUnload);
+    return () => window.removeEventListener("beforeunload", warnBeforeUnload);
+  }, [busy]);
+    useEffect(() => {
+    if (busy !== "notify") return;
+    const warnBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener("beforeunload", warnBeforeUnload);
+    return () => window.removeEventListener("beforeunload", warnBeforeUnload);
+  }, [busy]);
+
+  // Block browser Back button & in-app <Link> clicks while uploading
+  useEffect(() => {
+    if (busy !== "notify") return;
+
+    const handlePopState = () => {
+      window.history.pushState(null, "", window.location.href);
+      alert("Please wait a moment while the call recording finishes uploading.");
+    };
+
+    const handleLinkClick = (e: MouseEvent) => {
+      const anchor = (e.target as HTMLElement).closest("a");
+      if (anchor && anchor.href && !anchor.target) {
+        e.preventDefault();
+        e.stopPropagation();
+        alert("Please wait a moment while the call recording finishes uploading.");
+      }
+    };
+
+    window.history.pushState(null, "", window.location.href);
+    window.addEventListener("popstate", handlePopState);
+    document.addEventListener("click", handleLinkClick, true);
+
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+      document.removeEventListener("click", handleLinkClick, true);
+    };
+  }, [busy]);
+
 
   const handleFalseAlarm = async () => {
     if (busy) return;

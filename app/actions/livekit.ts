@@ -3,6 +3,7 @@ import { LiveKitAPI } from "livekit-server-sdk";
 import { createClient as createServerSideClient } from "@/utils/supabase/server";
 import { createClient as createAdminClient } from "@supabase/supabase-js";
 import { notifyResponders } from "@/app/actions/notify";
+import { after } from "next/server";
 
 type Utterance = {
   channel?: number;
@@ -126,7 +127,7 @@ async function summarizeEmergencyCall(
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        signal: AbortSignal.timeout(10000),
+        signal: AbortSignal.timeout(30000),
         body: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }],
           safetySettings: [
@@ -227,68 +228,71 @@ export async function notifyResponder(requestId: number) {
 export async function processCallRecording(requestId: number, storagePath: string) {
   if (!(await getAuthedClient())) return { success: false, error: "Unauthorized" };
 
-  const supabaseAdmin = getAdminClient();
+  after(async () => {
+    const supabaseAdmin = getAdminClient();
 
-  try {
-    const { data: fileData, error: downloadError } = await supabaseAdmin.storage
-      .from("call-recordings")
-      .download(storagePath);
+    try {
+      const { data: fileData, error: downloadError } = await supabaseAdmin.storage
+        .from("call-recordings")
+        .download(storagePath);
 
-    if (downloadError || !fileData) {
-      throw new Error(`Storage download failed: ${downloadError?.message}`);
+      if (downloadError || !fileData) {
+        throw new Error(`Storage download failed: ${downloadError?.message}`);
+      }
+
+      const audio = await fileData.arrayBuffer();
+      const contentType = storagePath.endsWith(".m4a") ? "audio/mp4" : "audio/webm";
+
+      const utterances = await transcribeWithDeepgram(audio, contentType);
+      console.log(`[processCallRecording] Deepgram returned ${utterances.length} utterances`);
+
+      const formattedTranscript = utterances.map((u) => ({
+        role: u.channel === 0 ? "Operator" : u.channel === 1 ? "Resident" : "Unknown",
+        text: u.transcript,
+        start: u.start,
+        end: u.end,
+      }));
+
+      const { error: transcriptErr } = await supabaseAdmin
+        .from("tbl_emergency_result")
+        .update({ call_transcript: formattedTranscript })
+        .eq("emergency_req_id", requestId);
+
+      if (transcriptErr) throw transcriptErr;
+
+      const summaryText = await summarizeEmergencyCall(formattedTranscript);
+
+      const { error: summaryErr } = await supabaseAdmin
+        .from("tbl_emergency_result")
+        .update({ summary: summaryText })
+        .eq("emergency_req_id", requestId);
+
+      if (summaryErr) {
+        console.error("[processCallRecording] Summary update warning:", summaryErr.message);
+      }
+    } catch (bgErr: any) {
+      console.error("[processCallRecording] failed:", bgErr?.message);
+
+      await supabaseAdmin
+        .from("tbl_emergency_result")
+        .update({ summary: "No summary made" })
+        .eq("emergency_req_id", requestId);
     }
+  });
 
-    const audio = await fileData.arrayBuffer();
-    const contentType = storagePath.endsWith(".m4a") ? "audio/mp4" : "audio/webm";
-
-    const utterances = await transcribeWithDeepgram(audio, contentType);
-    console.log(`[processCallRecording] Deepgram returned ${utterances.length} utterances`);
-
-    const formattedTranscript = utterances.map((u) => ({
-      role: u.channel === 0 ? "Operator" : u.channel === 1 ? "Resident" : "Unknown",
-      text: u.transcript,
-      start: u.start,
-      end: u.end,
-    }));
-
-    const { error: transcriptErr } = await supabaseAdmin
-      .from("tbl_emergency_result")
-      .update({ call_transcript: formattedTranscript })
-      .eq("emergency_req_id", requestId);
-
-    if (transcriptErr) throw transcriptErr;
-
-    const summaryText = await summarizeEmergencyCall(formattedTranscript);
-
-    const { error: summaryErr } = await supabaseAdmin
-      .from("tbl_emergency_result")
-      .update({ summary: summaryText })
-      .eq("emergency_req_id", requestId);
-
-    if (summaryErr) {
-      console.error("[processCallRecording] Summary update warning:", summaryErr.message);
-    }
-
-    return { success: true };
-  } catch (bgErr: any) {
-    console.error("[processCallRecording] failed:", bgErr?.message);
-
-    await supabaseAdmin
-      .from("tbl_emergency_result")
-      .update({ summary: "No summary made" })
-      .eq("emergency_req_id", requestId);
-
-    return { success: false, error: bgErr?.message };
-  }
+  return { success: true };
 }
 
-// Dismisses a prank or accidental call. Deletes the room, the request, and its recording.
+// Marks a prank or accidental call as cancelled, closes the LiveKit room,
+// and keeps the recording & notes as proof in history.
 export async function discardFalseAlarm(
   requestId: number,
-  storagePath?: string | null
-) {
+  storagePath: string | null = null,
+  notes: string = ""
+): Promise<{ success: true } | { success: false; error: string }> {
   if (!(await getAuthedClient())) return { success: false, error: "Unauthorized" };
 
+  // 1. Delete the LiveKit room so the caller is disconnected immediately
   const api = new LiveKitAPI();
   try {
     await api.room.deleteRoom(`emergency-${requestId}`);
@@ -298,12 +302,31 @@ export async function discardFalseAlarm(
 
   const admin = getAdminClient();
 
-  if (storagePath) {
-    await admin.storage.from("call-recordings").remove([storagePath]);
+  // 2. Fetch resident_id and update the request status to "cancelled"
+  const { data: req, error: reqErr } = await admin
+    .from("tbl_emergency_req")
+    .update({ status: "cancelled" })
+    .eq("id", requestId)
+    .select("resident_id")
+    .single();
+
+  if (reqErr || !req) {
+    return { success: false, error: reqErr?.message ?? "Request not found." };
   }
 
-  await admin.from("tbl_emergency_result").delete().eq("emergency_req_id", requestId);
-  await admin.from("tbl_emergency_req").delete().eq("id", requestId);
+  // 3. Keep the audio recording & notes in tbl_emergency_result for proof
+  const { error: resErr } = await admin.from("tbl_emergency_result").upsert(
+    {
+      emergency_req_id: requestId,
+      resident_id: req.resident_id,
+      operator_notes: notes.trim().slice(0, 5000) || "Marked as false alarm / prank call.",
+      audio_path: storagePath,
+      summary: "Cancelled (False alarm / prank call)",
+    },
+    { onConflict: "emergency_req_id" }
+  );
+
+  if (resErr) return { success: false, error: resErr.message };
 
   return { success: true };
 }
