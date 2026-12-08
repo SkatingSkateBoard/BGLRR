@@ -66,10 +66,16 @@ export default function ResponderLoginPage() {
       <div className="relative inset-0 flex items-center justify-center">
         <div className="flex flex-col h-full place-items-center">
           <div className="flex items-end gap-2 mb-auto mt-20">
-            <img src="/icon_bgl.png" className="bg-white h-20 w-22" alt="BGL Logo" />
+            <img
+              src="/icon_bgl.png"
+              className="flex flex-col items-center bg-white h-22 w-22 rounded-full object-cover"
+              alt="BGL Logo"
+            />
             <div className="grid-row-2 text-white">
               <p>Barangay Greater Lagro</p>
-              <p className="font-bold text-[34px] leading-tight">Rapid Response</p>
+              <p className="font-bold text-[34px] leading-tight">
+                Rapid Response
+              </p>
               <span className="inline-block mt-1 px-2.5 py-0.5 text-xs font-bold uppercase tracking-wider bg-[rgb(237,41,44)] text-white rounded-md">
                 Responder Portal
               </span>
