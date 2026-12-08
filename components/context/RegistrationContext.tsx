@@ -117,8 +117,11 @@ export const FormProvider = ({ children }: { children: ReactNode }) => {
             newErrors.medical_description = "Medical description is required";
         }
         if (!formData.emergency_person?.trim()) newErrors.emergency_person = "Emergency contact name is required";
-        if (!formData.emergency_contact_number?.trim()) newErrors.emergency_contact_number = "Emergency contact number is required";
-
+        if (!formData.emergency_contact_number?.trim()) {
+            newErrors.emergency_contact_number = "Emergency contact number is required";
+        } else if (!/^0\d{10}$/.test(formData.emergency_contact_number.trim())) {
+            newErrors.emergency_contact_number = "Phone number must be exactly 11 digits and start with 0";
+        }
         if (!formData.terms) newErrors.terms = "Please Accept the Terms and Conditions";
         console.log("Failed fields:", newErrors, "Current formData:", formData);
         setErrors(newErrors);

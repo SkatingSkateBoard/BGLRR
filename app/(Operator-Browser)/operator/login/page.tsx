@@ -3,21 +3,18 @@
 //style
 import Image from "next/image";
 
-
 //actions
-import { login } from "@/app/actions/auth";
+import { operatorOrResponderLogin } from "@/app/actions/auth";
 
 //deps
 import { useState } from "react";
-import type {SubmitEvent} from "react";
+import type { SubmitEvent } from "react";
 import { useRouter } from "next/navigation";
-import { usePreviewMode } from "@/lib/usePreviewMode";
 
 export default function LoginPage() {
   const router = useRouter();
-  const previewMode = usePreviewMode();
 
-  const [email, setEmail] = useState("");
+  const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -25,33 +22,28 @@ export default function LoginPage() {
   async function handleLogin(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    if (previewMode) {
-      router.push("/operator/dashboard?preview=1");
-      return;
-    }
-
     setLoading(true);
     setError("");
 
     try {
-      const result = await login(email, password)
+      const result = await operatorOrResponderLogin(identifier, password);
 
       if (!result.success) {
-        setLoading(false)
-
-        setError(result.error || "An error occurred during login.")
-        return
+        setLoading(false);
+        setError(result.error || "An error occurred during login.");
+        return;
       }
 
       router.push("/");
-      router.refresh()
+      router.refresh();
     } catch (err) {
-      setLoading(false)
-      setError("Something went wrong. Please try again.")
+      setLoading(false);
+      setError("Something went wrong. Please try again.");
     }
   }
-    return (
-      <form onSubmit={handleLogin} data-preview-local={previewMode ? "true" : undefined} className="relative h-screen w-full">
+
+  return (
+    <form onSubmit={handleLogin} className="relative h-screen w-full">
       <Image
         src="/login_bg_op.png"
         alt="Operator Login Background"
@@ -68,16 +60,49 @@ export default function LoginPage() {
             className="w-34 h-32 rounded-full"
           />
           <div className="w-full bg-white p-7 py-12 rounded-lg shadow-lg/35 flex flex-col items-center">
-        
             {error && (
               <p className="text-red-500 text-[12px] mb-2 self-start">{error}</p>
             )}
 
-            <input id="email" type="email" placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} required className="text-[12px] mb-4 p-2 border border-gray-300 rounded w-full" />
-            <input id="password" type="password" placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} required className="text-[12px] mb-4 p-2 border border-gray-300 rounded w-full" />
-            
-            
-            <button disabled={loading} className="cursor-pointer mt-6 bg-[rgb(32,32,162)] hover:bg-blue-800 disabled:bg-gray-400 text-[12px] text-white font-bold py-2 px-4 rounded w-full h-12" > {loading ? "Logging in..." : "Login"}</button>
+            <label htmlFor="identifier" className="sr-only">
+              Email or username
+            </label>
+            <input
+              id="identifier"
+              name="identifier"
+              type="text"
+              inputMode="email"
+              autoComplete="username"
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder="Email or username"
+              value={identifier}
+              onChange={(e) => setIdentifier(e.target.value)}
+              required
+              className="text-[12px] mb-4 p-2 border border-gray-300 rounded w-full"
+            />
+
+            <label htmlFor="password" className="sr-only">
+              Password
+            </label>
+            <input
+              id="password"
+              name="password"
+              type="password"
+              placeholder="Password"
+              autoComplete="current-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+              className="text-[12px] mb-4 p-2 border border-gray-300 rounded w-full"
+            />
+
+            <button
+              disabled={loading}
+              className="cursor-pointer mt-6 bg-[rgb(32,32,162)] hover:bg-blue-800 disabled:bg-gray-400 text-[12px] text-white font-bold py-2 px-4 rounded w-full h-12"
+            >
+              {loading ? "Logging in..." : "Login"}
+            </button>
           </div>
           <div className="w-full flex gap-3 place-items-center px-2">
             <svg

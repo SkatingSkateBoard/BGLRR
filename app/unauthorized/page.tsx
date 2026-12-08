@@ -1,3 +1,5 @@
+'use client';
+
 import Link from "next/link";
 import { X } from "lucide-react";
 import { logout } from "../actions/auth";
@@ -34,13 +36,13 @@ export default function UnauthorizedPage() {
         </div>
 
         <Link
-          href="/"
+          href="/pwa"
           className="mt-6 inline-flex h-12 w-full items-center justify-center rounded-2xl bg-gradient-to-b from-red-500 to-red-700 text-sm font-bold text-white shadow-[0_8px_20px_rgba(220,38,38,0.35)] transition hover:from-red-600 hover:to-red-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500"
         >
           Go back
         </Link>
 
-        <form action={logout} className="mt-3">
+        <form action={() => logout()} className="mt-3">
           <button
             type="submit"
             className="rounded-lg px-3 py-1.5 text-sm font-semibold text-slate-500 transition-colors hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500"

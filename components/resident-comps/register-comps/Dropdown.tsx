@@ -14,9 +14,13 @@ interface DropdownFieldProps {
     onChange?: (value: string) => void
     error?: string
     hideErrorText?: boolean
+    required?: boolean
 }
 
-export function DropdownField({ id, name, placeholder, options, className, value, defaultValue = "", onChange, error, hideErrorText = false }: DropdownFieldProps) {
+export function DropdownField({
+    id, name, placeholder, options, className, value, defaultValue = "",
+    onChange, error, hideErrorText = false, required = false,
+}: DropdownFieldProps) {
 
     const inputClass =
         "text-[12px] h-13 border-1 min-w-0 pl-3 border-gray-150 rounded-[2vw] md:rounded-md focus:outline-hidden"
@@ -48,6 +52,7 @@ export function DropdownField({ id, name, placeholder, options, className, value
     peer-not-placeholder-shown:text-xs ${error ? "text-red-500" : "text-gray-400 peer-focus:text-gray-400 peer-not-placeholder-shown:text-gray-400"}`}
                 >
                     {placeholder}
+                    {required && <span className="ml-0.5 text-red-600" aria-hidden="true">*</span>}
                 </label>
 
                 <ChevronDown

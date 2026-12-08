@@ -1,336 +1,623 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import { useState, useEffect, useRef, useMemo, type WheelEvent } from "react";
+import { DynamicIcon } from "lucide-react/dynamic";
 import { createClient } from "@/utils/supabase/client";
-import {
-  FileText,
-  PhoneCall,
-  CheckCircle2,
-  User,
-  ShieldAlert,
-  Calendar,
-  MessageSquare,
-  ClipboardEdit,
-  Search,
-} from "lucide-react";
 
-type TranscriptTurn = {
-  role: string;
-  text: string;
-  start: number;
-  end: number;
+type TranscriptTurn = { role: string; text: string; start: number; end: number };
+
+type PersonName = {
+  first_name: string | null;
+  middle_name: string | null;
+  surname?: string | null;
+  last_name?: string | null;
+  suffix?: string | null;
 };
 
 type EmergencyResultRow = {
   id: number;
   resident_id: number;
   emergency_req_id: number;
-  notes: string | null;
+  operator_notes: string | null;
+  responder_notes: string | null;
   resolved_by: string | null;
   resolved_at: string | null;
   audio_path: string | null;
   summary: string | null;
   call_transcript: TranscriptTurn[] | null;
+  tbl_emergency_req: {
+    status: string | null;
+    created_at: string | null;
+    updated_at: string | null;
+    operator: PersonName | null;
+  } | null;
+  responder: PersonName | null;
+  resident: PersonName | null;
 };
 
-function formatTime(sec: number) {
-  const mins = Math.floor(sec / 60);
-  const secs = Math.floor(sec % 60);
-  return mins + ":" + secs.toString().padStart(2, "0");
-}
+type Tab = "All" | "Resolved" | "Cancelled";
+type DetailTab = "General" | "Timeline" | "Map";
+type SortKey = "latest" | "oldest" | "logAsc" | "logDesc";
+
+const TABS: Tab[] = ["All", "Resolved", "Cancelled"];
+const DETAIL_TABS: DetailTab[] = ["General", "Timeline", "Map"];
+const SORTS: { key: SortKey; label: string }[] = [
+  { key: "latest", label: "Latest first" },
+  { key: "oldest", label: "Oldest first" },
+  { key: "logDesc", label: "Log ID descending" },
+  { key: "logAsc", label: "Log ID ascending" },
+];
+
+// Row columns. The header and every row use the same grid, so they line up.
+const COLS = "grid grid-cols-[0.9fr_0.9fr_1.6fr_1.2fr] gap-4 items-center";
+const CARD = "flex flex-col bg-white border-2 border-gray-200 p-5 rounded-sm min-h-0";
+const LIST_CARD = "flex flex-col flex-1 min-h-0 bg-white border-2 border-gray-200 rounded-sm overflow-hidden";
+const SUB_CARD = "flex flex-col gap-1 rounded-lg border border-indigo-100 bg-indigo-50/60 p-4 text-gray-500";
+// Visible but slim scrollbar with an indigo thumb, no arrow buttons.
+// It only shows when the content actually overflows.
+const SCROLL =
+  "overflow-y-auto [scrollbar-width:thin] [scrollbar-color:#a5b4fc_transparent] " +
+  "[&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-track]:bg-transparent " +
+  "[&::-webkit-scrollbar-thumb]:bg-indigo-300 [&::-webkit-scrollbar-thumb]:rounded-full " +
+  "[&::-webkit-scrollbar-thumb:hover]:bg-indigo-400 [&::-webkit-scrollbar-button]:hidden";
+const TZ = "Asia/Manila";
+
+const isCancelled = (r: EmergencyResultRow) => r.tbl_emergency_req?.status === "cancelled";
+
+const recordDate = (r: EmergencyResultRow) =>
+  (isCancelled(r) ? r.tbl_emergency_req?.updated_at : r.resolved_at) ?? null;
+
+const joinName = (...parts: (string | null | undefined)[]) =>
+  parts.filter(Boolean).join(" ") || "—";
+
+const resolverName = (r: EmergencyResultRow) => {
+  const p = r.responder;
+  return p ? joinName(p.first_name, p.middle_name, p.surname) : "Unassigned";
+};
+
+const operatorName = (r: EmergencyResultRow) => {
+  const p = r.tbl_emergency_req?.operator;
+  return p ? joinName(p.first_name, p.middle_name, p.surname) : "Unassigned";
+};
+
+const residentName = (r: EmergencyResultRow) => {
+  const p = r.resident;
+  return p
+    ? joinName(p.first_name, p.middle_name, p.last_name, p.suffix)
+    : `Resident #${r.resident_id}`;
+};
+
+const formatTime = (sec: number) =>
+  `${Math.floor(sec / 60)}:${Math.floor(sec % 60).toString().padStart(2, "0")}`;
+
+const formatDate = (iso: string | null | undefined) =>
+  iso
+    ? new Date(iso).toLocaleDateString("en-PH", { timeZone: TZ, year: "numeric", month: "short", day: "numeric" })
+    : "—";
+
+const formatDateTime = (iso: string | null | undefined) =>
+  iso
+    ? new Date(iso).toLocaleString("en-PH", {
+        timeZone: TZ,
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+        hour12: true,
+      })
+    : "—";
+
+const formatClock = (iso: string | null | undefined) =>
+  iso
+    ? new Date(iso).toLocaleTimeString("en-PH", { timeZone: TZ, hour: "numeric", minute: "2-digit", hour12: true })
+    : "—";
+
 export function HistoryPage() {
-  const supabase = createClient();
+  const [supabase] = useState(createClient);
   const [records, setRecords] = useState<EmergencyResultRow[]>([]);
-  const [query, setQuery] = useState("");
-  const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [signedAudioUrl, setSignedAudioUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [query, setQuery] = useState("");
+  const [tab, setTab] = useState<Tab>("All");
+  const [sortBy, setSortBy] = useState<SortKey>("latest");
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [page, setPage] = useState(1);
+  const [perPage, setPerPage] = useState(8);
+  const [signedAudioUrl, setSignedAudioUrl] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<EmergencyResultRow | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const listRef = useRef<HTMLDivElement>(null);
+  const lastTurn = useRef(0);
+
+  // LOAD DATA
+  useEffect(() => {
+    supabase
+      .from("tbl_emergency_result")
+      .select(
+        "id, resident_id, emergency_req_id, operator_notes, responder_notes, resolved_by, resolved_at, audio_path, summary, call_transcript, tbl_emergency_req ( status, created_at, updated_at, operator:tbl_operator!operator_id ( first_name, middle_name, surname ) ), responder:tbl_responder!resolved_by ( first_name, middle_name, surname ), resident:tbl_resident!resident_id ( first_name, middle_name, last_name, suffix )"
+      )
+      .order("id", { ascending: false })
+      .then(({ data, error }) => {
+        if (error) console.error("Error fetching tbl_emergency_result:", error.message);
+        else setRecords((data ?? []) as unknown as EmergencyResultRow[]);
+        setLoading(false);
+      });
+  }, [supabase]);
+
+  // FILTER + SORT
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const rows = records.filter((r) => {
+      if (tab === "Resolved" && (!r.resolved_at || isCancelled(r))) return false;
+      if (tab === "Cancelled" && !isCancelled(r)) return false;
+      if (!q) return true;
+      return [
+        r.id,
+        r.emergency_req_id,
+        r.summary,
+        resolverName(r),
+        operatorName(r),
+        residentName(r),
+      ].some((v) => v != null && String(v).toLowerCase().includes(q));
+    });
+
+    const time = (r: EmergencyResultRow) => new Date(recordDate(r) ?? 0).getTime();
+    const sorted = [...rows];
+
+    switch (sortBy) {
+      case "latest":
+        sorted.sort((a, b) => time(b) - time(a));
+        break;
+      case "oldest":
+        sorted.sort((a, b) => time(a) - time(b));
+        break;
+      case "logAsc":
+        sorted.sort((a, b) => a.id - b.id);
+        break;
+      default:
+        sorted.sort((a, b) => b.id - a.id);
+    }
+
+    return sorted;
+  }, [records, query, tab, sortBy]);
+
+  // PAGINATE
+  const totalPages = Math.max(1, Math.ceil(filtered.length / perPage));
+  const pageItems = filtered.slice((page - 1) * perPage, page * perPage);
+  const selected = filtered.find((r) => r.id === selectedId) ?? filtered[0] ?? null;
+  const turns = selected?.call_transcript ?? [];
+
+  useEffect(() => setPage(1), [query, tab, sortBy]);
+  useEffect(() => setPage((p) => Math.min(p, totalPages)), [totalPages]);
+
+  const turnPage = (direction: 1 | -1) =>
+    setPage((p) => Math.min(totalPages, Math.max(1, p + direction)));
+
+  // DELETE (cancelled records only, confirmed through the modal)
+  const confirmDelete = async () => {
+    if (!pendingDelete) return;
+    setDeleting(true);
+    const { error } = await supabase
+      .from("tbl_emergency_result")
+      .delete()
+      .eq("id", pendingDelete.id);
+    setDeleting(false);
+
+    if (error) {
+      console.error("Could not delete the record:", error.message);
+      return;
+    }
+    setRecords((prev) => prev.filter((r) => r.id !== pendingDelete.id));
+    setSelectedId(null);
+    setPendingDelete(null);
+  };
+
+  // Fit as many rows as the list height allows
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    const measure = () => {
+      const first = el.children[0] as HTMLElement | undefined;
+      const second = el.children[1] as HTMLElement | undefined;
+      if (!first) return;
+      const gap = parseFloat(getComputedStyle(el).rowGap) || 0;
+      const pitch = second ? second.offsetTop - first.offsetTop : first.offsetHeight + gap;
+      setPerPage(Math.max(1, Math.floor((el.clientHeight + gap) / pitch)));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [pageItems.length]);
 
   useEffect(() => {
-    async function loadHistory() {
-      const { data, error } = await supabase
-        .from("tbl_emergency_result")
-        .select(
-          "id, resident_id, emergency_req_id, notes, resolved_by, resolved_at, audio_path, summary, call_transcript"
-        )
-        .order("id", { ascending: false });
+    if (listRef.current) listRef.current.scrollTop = 0;
+  }, [page]);
 
-      if (error) {
-        console.error("Error fetching tbl_emergency_result:", error.message);
-      } else {
-        const rows = (data ?? []) as EmergencyResultRow[];
-        setRecords(rows);
-        if (rows.length > 0) setSelectedId(rows.at(0)?.id ?? null);
-      }
-      setLoading(false);
+  const handleWheel = (e: WheelEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    const now = Date.now();
+    if (now - lastTurn.current < 400) return;
+    const atTop = el.scrollTop <= 0;
+    const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
+    if (e.deltaY > 0 && atBottom) {
+      lastTurn.current = now;
+      turnPage(1);
+    } else if (e.deltaY < 0 && atTop) {
+      lastTurn.current = now;
+      turnPage(-1);
     }
-    loadHistory();
-  }, []);
+  };
 
-  const filtered = records.filter((item) => {
-    const q = query.toLowerCase();
-    if (!q) return true;
-    return (
-      String(item.emergency_req_id).includes(q) ||
-      String(item.resident_id).includes(q) ||
-      (item.summary ?? "").toLowerCase().includes(q) ||
-      (item.resolved_by ?? "").toLowerCase().includes(q)
-    );
-  });
-
-  const selected =
-    filtered.find((r) => r.id === selectedId) ?? filtered.at(0) ?? null;
-
+  // SIGNED AUDIO URL
   useEffect(() => {
     setSignedAudioUrl(null);
-    async function signAudio() {
-      if (!selected?.audio_path) return;
-      const cleanPath = selected.audio_path
-        .replace(/^\/+/, "")
-        .replace(/^call-recordings\//, "");
+    const path = selected?.audio_path;
+    if (!path) return;
+    let active = true;
+    const cleanPath = path.replace(/^\/+/, "").replace(/^call-recordings\//, "");
+    supabase.storage
+      .from("call-recordings")
+      .createSignedUrl(cleanPath, 3600)
+      .then(({ data }) => {
+        if (active) setSignedAudioUrl(data?.signedUrl ?? null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [supabase, selected?.id, selected?.audio_path]);
 
-      const { data } = await supabase.storage
-        .from("call-recordings")
-        .createSignedUrl(cleanPath, 3600);
-      setSignedAudioUrl(data?.signedUrl ?? null);
-    }
-    signAudio();
-  }, [selected?.id, selected?.audio_path]);
   return (
-    <div className="min-h-screen bg-slate-50/70 text-slate-800 p-6">
-      <div className="max-w-7xl mx-auto space-y-5">
-        {/* Top Bar */}
-        <div className="bg-white border border-slate-200/80 rounded-xl px-5 py-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-1.5 text-indigo-900 text-xs font-semibold uppercase tracking-wider">
-              <ShieldAlert className="w-4 h-4" />
-              Barangay Emergency History
-            </div>
-            <h1 className="text-xl font-bold text-slate-900 mt-0.5">
-              Emergency Call History ({filtered.length})
-            </h1>
-          </div>
+    <div className="grid grid-cols-3 h-full w-full p-6 gap-7 min-h-0">
+      {/* LEFT: LIST */}
+      <div className="col-span-3 xl:col-span-2 grid grid-rows-[auto_auto_minmax(0,1fr)] gap-1 min-h-0">
+        <div className={`${CARD} flex-row items-center gap-2`}>
+          <DynamicIcon name="info" className="text-gray-400 p-1" strokeWidth={2.2} />
+          <p className="text-gray-400">All records of emergencies are displayed here.</p>
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search Request ID, officer..."
+            className="ml-auto bg-gray-100 p-2 px-4 rounded-md lg:w-[300px] w-[120px] text-gray-700 placeholder:text-gray-400 outline-none"
+          />
+        </div>
 
-          <div className="relative w-full sm:w-80">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search Request ID, location, officer..."
-              className="w-full bg-slate-50 border border-slate-200 rounded-lg pl-9 pr-4 py-2 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-indigo-700 focus:bg-white"
-            />
+        <div className="flex flex-row w-full py-2 items-center gap-3 px-3">
+          {TABS.map((t) => (
+            <button
+              key={t}
+              onClick={() => setTab(t)}
+              className={`px-4 py-2 rounded-md cursor-pointer ${
+                tab === t
+                  ? "text-indigo-700 bg-indigo-100 font-semibold hover:bg-indigo-200"
+                  : "text-gray-500 hover:bg-gray-200"
+              }`}
+            >
+              {t}
+            </button>
+          ))}
+          <div className="ml-auto flex items-center gap-2">
+            <p className="text-gray-500">
+              Page {page} of {totalPages}
+            </p>
+            <SortMenu value={sortBy} onChange={setSortBy} />
           </div>
         </div>
 
-        {/* Main Split Layout */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          {/* Left: History Table */}
-          <div className="lg:col-span-7 bg-white border border-slate-200/80 rounded-xl shadow-sm overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-indigo-50/60 text-xs font-semibold text-slate-500">
-                    <th className="py-3.5 px-4">Date</th>
-                    <th className="py-3.5 px-4">Log / Req ID</th>
-                    <th className="py-3.5 px-4">Incident Summary</th>
-                    <th className="py-3.5 px-4">Resolved By</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-sm">
-                  {loading ? (
-                    <tr>
-                      <td
-                        colSpan={4}
-                        className="py-16 text-center text-slate-400 text-sm"
-                      >
-                        Loading emergency history...
-                      </td>
-                    </tr>
-                  ) : filtered.length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan={4}
-                        className="py-16 text-center text-slate-400 text-sm"
-                      >
-                        No resolved emergency records found inside.
-                      </td>
-                    </tr>
-                  ) : (
-                    filtered.map((row) => {
-                      const isSelected = selected?.id === row.id;
-                      const firstLine =
-                        row.summary
-                          ?.split("\n")
-                          .at(0)
-                          ?.replace("INCIDENT:", "")
-                          .trim() || "Pending summary";
-                      const isCritical = row.summary?.includes("CRITICAL");
-
-                      return (
-                        <tr
-                          key={row.id}
-                          onClick={() => setSelectedId(row.id)}
-                          className={
-                            "cursor-pointer transition-colors " +
-                            (isSelected
-                              ? "bg-indigo-50/80 border-l-4 border-l-indigo-900"
-                              : "hover:bg-slate-50")
-                          }
-                        >
-                          <td className="py-3.5 px-4 text-xs text-slate-500 whitespace-nowrap">
-                            {row.resolved_at || "—"}
-                          </td>
-                          <td className="py-3.5 px-4 font-mono text-xs">
-                            <div className="text-slate-900 font-semibold">
-                              #{row.id}
-                            </div>
-                            <div className="text-slate-400">
-                              Req #{row.emergency_req_id}
-                            </div>
-                          </td>
-                          <td className="py-3.5 px-4">
-                            <div className="flex items-center gap-2">
-                              <span className="font-semibold text-slate-800">
-                                {firstLine}
-                              </span>
-                              {isCritical && (
-                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-50 text-red-600 border border-red-200">
-                                  CRITICAL
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-xs text-slate-400 truncate max-w-[220px] mt-0.5">
-                              {row.notes || "Resident #" + row.resident_id}
-                            </div>
-                          </td>
-                          <td className="py-3.5 px-4 text-xs text-slate-600">
-                            {row.resolved_by || "Unassigned"}
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
+        <div className={LIST_CARD}>
+          <div className={`${COLS} h-11 px-5 text-sm text-gray-400 border-b border-gray-200 shrink-0`}>
+            <p>Date</p>
+            <p>Log ID / Req ID</p>
+            <p>Incident Summary</p>
+            <p className="text-right">Resolved by</p>
           </div>
-          {/* Right: Detail Inspector Card */}
-          <div className="lg:col-span-5">
-            {selected ? (
-              <div className="bg-white border border-slate-200/80 rounded-xl shadow-sm p-5 space-y-5 sticky top-6">
-                {/* Metadata Header */}
-                <div className="border-b border-slate-100 pb-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold bg-indigo-900 text-white px-2.5 py-1 rounded-md">
-                      Log #{selected.id}
-                    </span>
-                    <span className="text-xs font-mono text-slate-500 flex items-center gap-1">
-                      <User className="w-3.5 h-3.5 text-slate-400" />
-                      Req #{selected.emergency_req_id} • Resident #
-                      {selected.resident_id}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-4 text-xs text-slate-500 mt-3">
-                    <span className="inline-flex items-center gap-1 text-emerald-700 font-medium">
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      {selected.resolved_by || "Pending Officer"}
-                    </span>
-                    <span className="inline-flex items-center gap-1">
-                      <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                      {selected.resolved_at || "Not resolved"}
-                    </span>
-                  </div>
-                </div>
 
-                {/* Audio Recording Player */}
-                {signedAudioUrl && (
-                  <div className="bg-slate-50 border border-slate-200/80 rounded-lg p-3 space-y-2">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="inline-flex items-center gap-1.5 font-semibold text-indigo-900">
-                        <PhoneCall className="w-3.5 h-3.5" />
-                        Call Recording
-                      </span>
-                      <span className="font-mono text-[11px] text-slate-400 truncate max-w-[180px]">
-                        {selected.audio_path}
-                      </span>
-                    </div>
-                    <audio
-                      controls
-                      preload="none"
-                      className="w-full h-8"
-                      src={signedAudioUrl}
-                    />
-                  </div>
-                )}
-
-                {/* Gemini Barangay Incident Summary */}
-                <div className="space-y-2">
-                  <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-indigo-900">
-                    <FileText className="w-3.5 h-3.5" />
-                    AI Barangay Incident Log
-                  </div>
-                  <pre className="bg-slate-50 border border-slate-200/80 rounded-lg p-3.5 text-xs text-slate-700 whitespace-pre-wrap font-sans leading-relaxed">
-                    {selected.summary || "No summary available."}
-                  </pre>
-                </div>
-
-                {/* Responder Notes */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500">
-                    <ClipboardEdit className="w-3.5 h-3.5" />
-                    Responder
-                  </div>
-                  <div className="bg-slate-50 border border-slate-200/80 rounded-lg p-3 text-xs text-slate-700">
-                    {selected.notes || "No additional notes recorded."}
-                  </div>
-                </div>
-
-                {/* Deepgram Taglish Transcript */}
-                <div className="space-y-2">
-                  <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500">
-                    <MessageSquare className="w-3.5 h-3.5" />
-                    Call Transcript ({selected.call_transcript?.length ?? 0}{" "}
-                    turns)
-                  </div>
-                  <div className="bg-slate-50 border border-slate-200/80 rounded-lg p-3 max-h-60 overflow-y-auto space-y-2.5">
-                    {selected.call_transcript?.map((turn, idx) => {
-                      const isOperator = turn.role === "Operator";
-                      return (
-                        <div
-                          key={idx}
-                          className={
-                            "flex flex-col " +
-                            (isOperator ? "items-end" : "items-start")
-                          }
-                        >
-                          <div className="text-[10px] text-slate-400 mb-0.5 px-1">
-                            {turn.role} • {formatTime(turn.start)}
-                          </div>
-                          <div
-                            className={
-                              "rounded-lg px-3 py-2 text-xs max-w-[85%] shadow-xs " +
-                              (isOperator
-                                ? "bg-indigo-900 text-white"
-                                : "bg-white text-slate-700 border border-slate-200")
-                            }
-                          >
-                            {turn.text}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div className="bg-white border border-slate-200/80 rounded-xl shadow-sm p-8 text-center text-sm text-slate-400">
-                Select an emergency record to view its AI summary, audio, and
-                transcript.
-              </div>
+          <div
+            ref={listRef}
+            onWheel={handleWheel}
+            className={`${SCROLL} flex flex-col divide-y divide-gray-200 min-h-0 flex-1`}
+          >
+            {loading && <p className="py-16 text-center text-gray-400">Loading emergency history...</p>}
+            {!loading && pageItems.length === 0 && (
+              <p className="py-16 text-center text-gray-400">No records found.</p>
             )}
+            {pageItems.map((row) => (
+              <HistoryItem
+                key={row.id}
+                row={row}
+                isSelected={selected?.id === row.id}
+                onSelect={setSelectedId}
+              />
+            ))}
           </div>
         </div>
+      </div>
+
+      {/* RIGHT: TRANSCRIPT + DETAILS */}
+      <div className="hidden xl:grid grid-rows-[minmax(0,2.25fr)_minmax(0,3fr)] gap-7 min-h-0">
+        {selected ? (
+          <>
+            <div className={CARD}>
+              <p className="flex items-center gap-2 font-bold text-indigo-900 mb-3">
+                <DynamicIcon name="phone-call" size={20} strokeWidth={1.8} />
+                Call Transcript ({turns.length} turns)
+              </p>
+              {signedAudioUrl && (
+                <audio controls preload="none" src={signedAudioUrl} className="w-full h-8 mb-3" />
+              )}
+              <div className={`${SCROLL} flex flex-col gap-2.5 min-h-0 flex-1`}>
+                {turns.map((turn, i) => {
+                  const isOperator = turn.role === "Operator";
+                  return (
+                    <div key={i} className={`flex flex-col ${isOperator ? "items-end" : "items-start"}`}>
+                      <p className="text-[10px] text-gray-400 px-1 mb-0.5">
+                        {turn.role} • {formatTime(turn.start)}
+                      </p>
+                      <p
+                        className={`rounded-lg px-3 py-2 text-xs max-w-[85%] ${
+                          isOperator
+                            ? "bg-indigo-900 text-white"
+                            : "bg-white border border-slate-200 text-gray-700"
+                        }`}
+                      >
+                        {turn.text}
+                      </p>
+                    </div>
+                  );
+                })}
+                {turns.length === 0 && <p className="text-gray-400">No transcript available.</p>}
+              </div>
+            </div>
+
+            <div className={`${CARD} overflow-hidden`}>
+              <HistoryDetails
+                key={selected.id}
+                row={selected}
+                onRequestDelete={() => setPendingDelete(selected)}
+              />
+            </div>
+          </>
+        ) : (
+          <div className={`${CARD} items-center justify-center text-gray-400`}>
+            Select a history item to see its details.
+          </div>
+        )}
+      </div>
+
+      {pendingDelete && (
+        <ConfirmDialog
+          busy={deleting}
+          onCancel={() => setPendingDelete(null)}
+          onConfirm={confirmDelete}
+        />
+      )}
+    </div>
+  );
+}
+
+function ConfirmDialog({
+  busy,
+  onCancel,
+  onConfirm,
+}: {
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30">
+      <div className="bg-white rounded-lg shadow-xl w-96 p-6 flex flex-col gap-4">
+        <div className="flex items-center gap-2 text-red-600 font-bold">
+          <DynamicIcon name="trash-2" size={20} strokeWidth={2} />
+          Delete record
+        </div>
+        <p className="text-sm text-gray-600">
+          This permanently deletes the record. This action cannot be undone.
+        </p>
+        <div className="flex justify-end gap-2">
+          <button
+            onClick={onCancel}
+            disabled={busy}
+            className="px-4 py-2 rounded-md text-sm text-gray-600 hover:bg-gray-100 cursor-pointer disabled:opacity-50"
+          >
+            Cancel
+          </button>
+          <button
+            onClick={onConfirm}
+            disabled={busy}
+            className="px-4 py-2 rounded-md text-sm font-semibold text-white bg-red-600 hover:bg-red-700 cursor-pointer disabled:opacity-50"
+          >
+            {busy ? "Deleting..." : "Delete"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SortMenu({
+  value,
+  onChange,
+}: {
+  value: SortKey;
+  onChange: (v: SortKey) => void;
+}) {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <div className="relative">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        aria-label="Sort records"
+        className="p-1.5 rounded-md text-gray-500 hover:bg-gray-200 hover:text-gray-700 cursor-pointer"
+      >
+        <DynamicIcon name="list-filter" size={18} strokeWidth={2.2} />
+      </button>
+
+      {open && (
+        <>
+          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
+          <div className="absolute right-0 top-full mt-2 w-52 z-50 bg-white border border-gray-200 rounded-lg shadow-lg p-1">
+            <p className="px-3 py-1.5 text-[11px] font-bold uppercase tracking-wide text-gray-400">
+              Sort by
+            </p>
+            {SORTS.map((s) => (
+              <button
+                key={s.key}
+                onClick={() => {
+                  onChange(s.key);
+                  setOpen(false);
+                }}
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-md text-sm text-left cursor-pointer ${
+                  value === s.key
+                    ? "bg-indigo-100 text-indigo-700 font-semibold"
+                    : "text-gray-600 hover:bg-indigo-50"
+                }`}
+              >
+                {s.label}
+                {value === s.key && <DynamicIcon name="check" size={16} strokeWidth={2.2} />}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function HistoryItem({
+  row,
+  isSelected,
+  onSelect,
+}: {
+  row: EmergencyResultRow;
+  isSelected: boolean;
+  onSelect: (id: number) => void;
+}) {
+  const firstLine = row.summary?.split("\n")[0].replace("INCIDENT:", "").trim() || "Pending summary";
+
+  return (
+    <button
+      onClick={() => onSelect(row.id)}
+      className={`${COLS} w-full px-5 py-4 shrink-0 text-left text-gray-600 cursor-pointer hover:bg-gray-50 ${
+        isSelected ? "bg-indigo-50/70 shadow-[inset_4px_0_0_0_var(--color-indigo-600)]" : ""
+      }`}
+    >
+      <p className="whitespace-nowrap text-gray-600">{formatDate(recordDate(row))}</p>
+      <div className="flex flex-col min-w-0">
+        <p className="truncate">Log #{row.id}</p>
+        <p className="truncate text-gray-400">Req #{row.emergency_req_id}</p>
+      </div>
+      <div className="flex flex-col min-w-0">
+        <p className="truncate font-semibold text-gray-700">{firstLine}</p>
+        <p className="truncate text-gray-400">{row.operator_notes || residentName(row)}</p>
+      </div>
+      <div className="flex flex-col items-end text-right min-w-0">
+        <p className="truncate max-w-full">{resolverName(row)}</p>
+        <p className="truncate text-gray-400">Ref #{row.id}</p>
+      </div>
+    </button>
+  );
+}
+
+function HistoryDetails({
+  row,
+  onRequestDelete,
+}: {
+  row: EmergencyResultRow;
+  onRequestDelete: () => void;
+}) {
+  const [tab, setTab] = useState<DetailTab>("General");
+  const created = row.tbl_emergency_req?.created_at;
+
+  return (
+    <div className="w-full h-full min-h-0 flex flex-col gap-3">
+      <div className="flex flex-row items-center gap-4 shrink-0">
+        {DETAIL_TABS.map((t) => (
+          <button
+            key={t}
+            onClick={() => setTab(t)}
+            className={`cursor-pointer border-b-2 ${
+              tab === t
+                ? "text-indigo-900 border-indigo-900"
+                : "text-gray-300 border-transparent hover:text-gray-500"
+            }`}
+          >
+            {t}
+          </button>
+        ))}
+        {isCancelled(row) && (
+          <button
+            onClick={onRequestDelete}
+            className="ml-auto flex items-center gap-1.5 px-3 py-1 rounded-md text-sm text-red-600 hover:bg-red-50 cursor-pointer"
+          >
+            <DynamicIcon name="trash-2" size={16} strokeWidth={2} />
+            Delete
+          </button>
+        )}
+      </div>
+
+      <div className="flex flex-row items-center gap-4 mt-1 shrink-0">
+        <DynamicIcon name="file-text" size={24} className="text-indigo-900" strokeWidth={1.8} />
+        <p className="font-bold text-indigo-900">Incident Log</p>
+        <p className="rounded-lg bg-indigo-900 px-4 py-0.5 text-white font-medium">
+          Req #{row.emergency_req_id}
+        </p>
+      </div>
+
+      <div className="flex flex-col gap-2 text-[14px] text-gray-700 shrink-0">
+        <p><span className="font-semibold text-indigo-950">Resident</span>: {residentName(row)}</p>
+        <p><span className="font-semibold text-indigo-950">Operator</span>: {operatorName(row)}</p>
+        <p><span className="font-semibold text-indigo-950">Responder</span>: {resolverName(row)}</p>
+      </div>
+
+      <hr className="border-gray-200 border-t my-4 shrink-0" />
+
+      <div className={`${SCROLL} flex flex-col gap-3 flex-1 min-h-0`}>
+        {tab === "General" && (
+          <>
+            <div className={SUB_CARD}>
+              <div className="flex flex-row items-center gap-2 text-indigo-950 font-medium">
+                <DynamicIcon name="sparkles" size={20} strokeWidth={1.6} />
+                <p>AI Summarized Incident Log</p>
+              </div>
+              <pre className="whitespace-pre-wrap font-sans">{row.summary || "No summary available."}</pre>
+            </div>
+            <div className={SUB_CARD}>
+              <div className="flex flex-row items-center gap-2 text-indigo-950 font-medium">
+                <DynamicIcon name="notebook-pen" size={20} strokeWidth={1.6} />
+                <p>Responder Notes</p>
+              </div>
+              <p>{row.responder_notes || "No notes written."}</p>
+            </div>
+            <div className={SUB_CARD}>
+              <div className="flex flex-row items-center gap-2 text-indigo-950 font-medium">
+                <DynamicIcon name="notebook-pen" size={20} strokeWidth={1.6} />
+                <p>Operator Notes</p>
+              </div>
+              <p>{row.operator_notes || "No notes written."}</p>
+            </div>
+          </>
+        )}
+
+        {tab === "Timeline" && (
+          <div className="flex flex-col gap-3">
+            <p>
+              <span className="font-semibold text-indigo-950">Call started</span>: {formatClock(created)}
+            </p>
+            <p>
+              <span className="font-semibold text-indigo-950">Call ended</span>: {formatClock(row.resolved_at)}
+            </p>
+            <p>
+              <span className="font-semibold text-indigo-950">Resolved at</span>:{" "}
+              {row.resolved_at ? formatDateTime(row.resolved_at) : "Not resolved"}
+            </p>
+          </div>
+        )}
+
+        {tab === "Map" && <p className="text-gray-400">Map content here.</p>}
       </div>
     </div>
   );

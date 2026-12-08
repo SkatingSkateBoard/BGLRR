@@ -4,15 +4,14 @@ import React, { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { createEmergencyRequest, attachEmergencyPhoto } from "@/app/actions/resident";
 import { logout } from "@/app/actions/auth";
-import {createClient} from "@/utils/supabase/client";
-import { usePreviewMode } from "@/lib/usePreviewMode";
+import { createClient } from "@/utils/supabase/client";
 
 
 export interface EmergencyCategory {
   id: string;
   tone: "fire" | "disaster" | "crime" | "medical" | "missing" | "blotter";
   label: React.ReactNode;
-  icon: (cutColorClass: string) => React.ReactNode; 
+  icon: (cutColorClass: string) => React.ReactNode;
 }
 
 const toneStyles: Record<
@@ -82,6 +81,7 @@ const toneStyles: Record<
     cutClass: "fill-[#c98a0a] stroke-[#c98a0a]",
   },
 };
+
 const categories: EmergencyCategory[] = [
   {
     id: "fire",
@@ -153,28 +153,16 @@ const categories: EmergencyCategory[] = [
       </svg>
     ),
   },
-  {
-    id: "blotter",
-    tone: "blotter",
-    label: "Blotter",
-    icon: () => (
-      <svg viewBox="0 0 24 24" aria-hidden="true" className="w-[64%] h-[64%] overflow-visible drop-shadow-[0_2px_2px_rgba(0,0,0,0.25)]">
-        <path d="M7 3.5h7l4 4V21H7z" fill="none" stroke="#fff" strokeWidth="1.8" strokeLinejoin="round" />
-        <path d="M14 3.5v4h4M10 12h5M10 15.5h5M10 19h3" fill="none" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-    ),
-  },
 ];
+
 export default function ReportingDashboard() {
   const router = useRouter();
-  const previewMode = usePreviewMode();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // --- Pre-existing Codebase States ---
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [pressedId, setPressedId] = useState<string | null>(null);
   const [reportError, setReportError] = useState<string | null>(null);
-  const [previewMessage, setPreviewMessage] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -184,10 +172,8 @@ export default function ReportingDashboard() {
   const [capturedPhoto, setCapturedPhoto] = useState<string | null>(null);
   const [isPopupOpen, setIsPopupOpen] = useState(false);
 
-  // Actual File 
-
+  // Actual File
   const [file, setFile] = useState<File | null>(null);
-
 
   const getPosition = (options?: PositionOptions): Promise<GeolocationPosition> => {
     return new Promise((resolve, reject) => {
@@ -208,8 +194,6 @@ export default function ReportingDashboard() {
     };
   };
 
-
-
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
@@ -220,40 +204,28 @@ export default function ReportingDashboard() {
     return () => document.removeEventListener("click", handleClickOutside);
   }, []);
 
-  // 1. Core Category Event Handler (Maintains strict original function signature)
-  const handleCategoryClick = (category: string) => {
-    if (category === "blotter") {
-      router.push("/resident/blotter");
-      return;
-    }
-
+  // 1. Core Category Event Handler
+  const handleCategoryClick = async (category: string) => {
     setChosenCategory(category);
-    if (previewMode) {
-      setCapturedPhoto(null);
-      setFile(null);
-      setIsPopupOpen(true);
-      return;
-    }
-
     if (fileInputRef.current) {
-      fileInputRef.current.value = ""; 
+      fileInputRef.current.value = "";
       fileInputRef.current.click(); // Triggers device native system capture sheet intent
     }
   };
 
   // Convert raw media selector events to UI Base64 preview components
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const selected = e.target.files?.[0];
+    if (!selected) return;
 
-    setFile(file);
+    setFile(selected);
 
     const reader = new FileReader();
     reader.onloadend = () => {
       setCapturedPhoto(reader.result as string);
-      setIsPopupOpen(true); 
+      setIsPopupOpen(true);
     };
-    reader.readAsDataURL(file);
+    reader.readAsDataURL(selected);
   };
 
   const handleRetake = () => {
@@ -265,20 +237,15 @@ export default function ReportingDashboard() {
   };
 
   // 2. Form Submission Management
-   const handleFinalSubmit = async (e: React.FormEvent) => {
+  const handleFinalSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmitting || !chosenCategory) return;
-
-     if (previewMode) {
-       setPreviewMessage("Preview only: your emergency report was not submitted.");
-       return;
-     }
 
     setIsSubmitting(true);
     setReportError(null);
 
     try {
-      const coords = await fetchCoordinates(); // Fetch current coordinates before submission
+      const coords = await fetchCoordinates();
       const result = await createEmergencyRequest(chosenCategory, coords, description);
 
       if (!result.success) {
@@ -287,7 +254,7 @@ export default function ReportingDashboard() {
         return;
       }
 
-      // Use `file` (the actual File object) for uploading, NOT `capturedPhoto`
+      // Upload the photo using the File object, not the base64 preview
       if (result.isNewRequest && file && file.size > 0 && result.emergencyId && result.residentId) {
         const supabase = createClient();
         const fileExt = file.name.split(".").pop() || "jpg";
@@ -307,13 +274,21 @@ export default function ReportingDashboard() {
         }
       }
 
-      router.push(`/resident/call/${result.roomId}?token=${result.livekitToken}`);
+      // Tell the call page to connect on arrival, so the resident is in the call immediately.
+      // One-shot: the call page clears this flag when it reads it.
+      if (result.emergencyId) {
+        try {
+          localStorage.setItem(`resident-call-${result.emergencyId}`, "autojoin");
+        } catch {}
+      }
+
+      router.push(`/pwa/resident/call/${result.roomId}?token=${result.livekitToken}`);
     } catch (error) {
       console.error("Failed to create emergency request:", error);
       setReportError(
         error instanceof Error
           ? error.message
-          : "Could not submit your report. Please try again.",
+          : "Could not submit your report. Please try again."
       );
       setIsSubmitting(false);
     }
@@ -321,22 +296,19 @@ export default function ReportingDashboard() {
 
   const handleLogout = async () => {
     setIsMenuOpen(false);
-    if (previewMode) {
-      router.push("/resident/login?preview=1");
-      return;
-    }
-    await logout();
+    await logout("resident");
   };
+
   return (
     <div className="h-dvh overflow-y-auto overscroll-contain flex justify-center text-[#0a0a0a] bg-white motion-reduce:transition-none relative">
       <div className="w-full max-w-105 min-h-max px-[1.4rem] pb-8 flex flex-col relative">
-        
-        {/* 💡 Native HTML Media Capture Hook Node */}
+
+        {/* Native HTML Media Capture Hook Node */}
         <input
           type="file"
           ref={fileInputRef}
           accept="image/*"
-          capture="environment" 
+          capture="environment"
           className="hidden"
           onChange={handleFileChange}
         />
@@ -347,7 +319,7 @@ export default function ReportingDashboard() {
             type="button"
             className="absolute right-0 top-4 grid h-11 w-11 place-items-center text-zinc-800"
             aria-label="Open announcement inbox"
-            onClick={() => router.push("/resident/announcements")}
+            onClick={() => router.push("/pwa/resident/announcements")}
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-6 w-6" aria-hidden="true">
               <path strokeLinecap="round" strokeLinejoin="round" d="M14.857 17.082a23.848 23.848 0 0 0 5.454-1.31A8.967 8.967 0 0 1 18 9.75V9A6 6 0 0 0 6 9v.75a8.967 8.967 0 0 1-2.311 6.022c1.733.64 3.56 1.085 5.455 1.31m5.713 0a24.255 24.255 0 0 1-5.714 0m5.714 0a3 3 0 1 1-5.714 0" />
@@ -372,17 +344,17 @@ export default function ReportingDashboard() {
           {/* Action Dropdown Menu */}
           <div
             className={`absolute top-[calc(100%+4px)] left-0 min-w-[170px] p-1.5 rounded-2xl border border-[rgba(255,255,255,0.85)] bg-linear-to-br from-[#fbfcff] to-[#d9e1ed] shadow-[8px_10px_22px_rgba(100,115,140,0.35),-4px_-4px_12px_rgba(255,255,255,0.8),inset_1px_1px_0_rgba(255,255,255,0.9)] transform-gpu origin-top-left transition-all duration-140 ${
-              isMenuOpen ? "opacity-100 visible translate-y-0 scale-100" : "opacity-0 invisible -translate-y-1.5 scale-97"
+              isMenuOpen ? "opacity-100 visible translate-y-0 scale-100" : "opacity-0 invisible -translate-y-1.5 scale-[0.97]"
             }`}
             role="menu"
           >
             <button
               type="button"
               role="menuitem"
-              className="box-border mb-1.5 block w-full rounded-xl bg-white/80 px-4 py-3 text-left font-bold text-zinc-800 hover:bg-white"
+              className="box-border mb-1.5 block w-full rounded-[12px] bg-white/80 px-4 py-3 text-left font-bold text-zinc-800 hover:bg-white"
               onClick={() => {
                 setIsMenuOpen(false);
-                router.push("/resident/settings");
+                router.push("/pwa/resident/settings");
               }}
             >
               Account & App Settings
@@ -390,13 +362,24 @@ export default function ReportingDashboard() {
             <button
               type="button"
               role="menuitem"
-              className="box-border mb-1.5 block w-full rounded-xl bg-white/80 px-4 py-3 text-left font-bold text-zinc-800 hover:bg-white"
+              className="box-border mb-1.5 block w-full rounded-[12px] bg-white/80 px-4 py-3 text-left font-bold text-zinc-800 hover:bg-white"
               onClick={() => {
                 setIsMenuOpen(false);
-                router.push("/resident/history");
+                router.push("/pwa/resident/history");
               }}
             >
               Emergency History
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="box-border mb-1.5 block w-full rounded-[12px] bg-white/80 px-4 py-3 text-left font-bold text-zinc-800 hover:bg-white"
+              onClick={() => {
+                setIsMenuOpen(false);
+                router.push("/pwa/resident/blotter");
+              }}
+            >
+              Blotter Report
             </button>
             <button
               type="button"
@@ -418,7 +401,7 @@ export default function ReportingDashboard() {
           </h1>
 
           {reportError && (
-            <p className="-mt-4 mb-4 p-3 border border-[#b42318] rounded-xl text-[#8a1c13] bg-[#fff1f0] text-[0.9rem] text-center" role="alert">
+            <p className="mt-[-1rem] mb-4 p-3 border border-[#b42318] rounded-[0.75rem] text-[#8a1c13] bg-[#fff1f0] text-[0.9rem] text-center" role="alert">
               {reportError}
             </p>
           )}
@@ -453,7 +436,7 @@ export default function ReportingDashboard() {
                       currentTone.border
                     } ${currentTone.bgGradient} ${
                       isPressed
-                        ? `${currentTone.shadowPressed} translate-y-0.75`
+                        ? `${currentTone.shadowPressed} translate-y-[3px]`
                         : currentTone.shadowNormal
                     }`}
                   >
@@ -461,7 +444,7 @@ export default function ReportingDashboard() {
                       {cat.icon(currentTone.cutClass)}
                     </span>
                   </span>
-                  
+
                   <span className="text-[1.3rem] leading-[1.1] font-extrabold text-center text-[#0a0a0a]">
                     {cat.label}
                   </span>
@@ -478,19 +461,12 @@ export default function ReportingDashboard() {
         {/* SLIDING BOTTOM FORM SHEET POPUP */}
         {isPopupOpen && (
           <div className="absolute inset-0 bg-black/50 backdrop-blur-xs flex items-end justify-center z-50">
-            <form 
+            <form
               onSubmit={handleFinalSubmit}
-              data-preview-local={previewMode ? "true" : undefined}
               className="w-full bg-white rounded-t-4xl p-6 shadow-[0_-8px_32px_rgba(0,0,0,0.15)] flex flex-col gap-4 border-t border-zinc-100 max-w-105"
             >
               <div className="w-12 h-1.5 bg-zinc-200 rounded-full mx-auto mb-1" />
               <h3 className="text-[1.3rem] font-extrabold text-center tracking-tight text-black">I-report ang Detalye</h3>
-
-              {previewMessage && (
-                <p role="status" className="rounded-xl bg-amber-50 p-3 text-center text-sm text-amber-900">
-                  {previewMessage}
-                </p>
-              )}
 
               {capturedPhoto && (
                 <div className="relative w-full aspect-video rounded-3xl overflow-hidden border border-zinc-100 bg-zinc-50 shadow-xs">
@@ -523,7 +499,7 @@ export default function ReportingDashboard() {
               <button
                 type="submit"
                 disabled={isSubmitting}
-                className="w-full py-4 mt-2 bg-[#111] text-white font-extrabold rounded-[18px] shadow-lg transition active:scale-98 disabled:opacity-50 cursor-pointer text-center"
+                className="w-full py-4 mt-2 bg-[#111] text-white font-extrabold rounded-[18px] shadow-lg transition active:scale-[0.98] disabled:opacity-50 cursor-pointer text-center"
               >
                 {isSubmitting ? "Ipinapadala..." : "Proceed to Call"}
               </button>
