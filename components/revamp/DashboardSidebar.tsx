@@ -3,6 +3,12 @@
 import { inter } from "@/app/fonts";
 import { DynamicIcon, IconName } from "lucide-react/dynamic";
 import { useState, useRef, useEffect } from "react";
+import { EmergenciesScreen } from "./EmergenciesScreen";
+import { OverviewScreen } from "./OverviewScreen";
+import { ExportSummaryScreen } from "./ExportSummaryScreen";
+import { AnnouncementsScreen } from "./AnnouncementsScreen";
+import { BlotterAppointmentsScreen } from "./BlotterAppointmentsScreen";
+import { PendingResidentsScreen, Resident } from "./PendingResidentsScreen";
 import { HistoryScreen } from "./HistoryScreen";
 
 export function DashboardSideBar() {
@@ -75,6 +81,16 @@ export function DashboardSideBar() {
 
   // STATES & METHODS
   const [activeTab, setActiveTab] = useState<string>("Overview");
+  const [residents, setResidents] = useState<Resident[]>(
+    Array.from({ length: 27 }, (_, i) => ({ id: i, status: "Pending" })),
+  ); // this is for handling the number of pending items, please consider this if you are gonna connect it to the database.
+
+  const pendingCount = residents.filter((r) => r.status === "Pending").length;
+
+  const updateResidentStatus = (id: number, status: Resident["status"]) =>
+    setResidents((prev) =>
+      prev.map((r) => (r.id === id ? { ...r, status } : r)),
+    );
 
   const renderSideButton = (
     Icon: IconName,
@@ -82,6 +98,7 @@ export function DashboardSideBar() {
     count: number = 0,
   ) => {
     const isActive = activeTab === label;
+
     return (
       <div
         onClick={() => setActiveTab(label)}
@@ -119,16 +136,21 @@ export function DashboardSideBar() {
   };
 
   const screens: Record<string, React.ReactNode> = {
-    // Overview: <OverviewScreen />,
+    Overview: <OverviewScreen />,
     History: <HistoryScreen />,
-    // Emergencies: <EmergenciesScreen />,
-    // Residents: <PendingResidentsScreen />,
-    // "Blotter Appointments": <BlotterAppointmentsScreen />,
-    // Announcements: <AnnouncementsScreen />,
-    // "Export Summary": <ExportSummaryScreen />,
+    Emergencies: <EmergenciesScreen />,
+    Residents: (
+      <PendingResidentsScreen
+        residents={residents}
+        onUpdateStatus={updateResidentStatus}
+      />
+    ),
+    "Blotter Appointments": <BlotterAppointmentsScreen />,
+    Announcements: <AnnouncementsScreen />,
+    "Export Summary": <ExportSummaryScreen />,
   };
 
-  const menuScreen = screens[activeTab] || <HistoryScreen />;
+  const menuScreen = screens[activeTab] || <OverviewScreen />;
 
   const [showProfileMenu, setShowProfileMenu] = useState(false);
 
@@ -171,7 +193,7 @@ export function DashboardSideBar() {
           </div>
           <div className={sideSectionClass}>
             <h1 className={sideHeaderTitleClass}>Pendings</h1>
-            {renderSideButton("user-round-check", "Residents", 43)}
+            {renderSideButton("user-round-check", "Residents", pendingCount)}
             {renderSideButton(
               "calendar-arrow-right",
               "Blotter Appointments",
