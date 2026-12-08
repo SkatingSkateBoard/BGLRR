@@ -9,6 +9,7 @@ import {
 } from "@livekit/components-react";
 import { useKrispNoiseFilter } from "@livekit/components-react/krisp";
 import { Track } from "livekit-client";
+import { PhoneOff } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
 import { getActiveEmergencyCall } from "@/app/actions/resident";
 import CallShell from "@/components/call/call-shell";
@@ -295,9 +296,11 @@ function ResidentCallPanel({ roomId }: { roomId: string }) {
         {/* Disconnecting drops the shell to its Rejoin view. There is no redirect. */}
         <button
           onClick={() => room.disconnect()}
-          className={`${styles.disconnect} w-16 h-16 rounded-full border text-white flex items-center justify-center text-xs font-bold hover:bg-rose-500 transition-all shadow-lg shadow-rose-950/40 hover:scale-105 active:scale-95`}
+          aria-label="End call"
+          className={`${styles.disconnect} w-16 h-16 rounded-full border text-white flex flex-col items-center justify-center gap-1 text-xs font-bold hover:bg-rose-500 transition-all shadow-lg shadow-rose-950/40 hover:scale-105 active:scale-95`}
         >
-          End
+          <PhoneOff className="h-5 w-5" aria-hidden="true" />
+          <span>End</span>
         </button>
       </div>
     </div>

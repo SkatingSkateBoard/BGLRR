@@ -243,7 +243,7 @@ export function AnnouncementsScreen() {
               <div className="flex flex-col gap-2">
                 <span className="block text-xs font-semibold text-gray-600 uppercase tracking-wider">Release Schedule</span>
                 <p className="text-xs text-gray-500">
-                  Sent on {formatDate(editingItem!.scheduled_at)}. The release schedule can't be changed.
+                  Sent on {formatDate(editingItem!.scheduled_at)}. The release schedule can&apos;t be changed.
                 </p>
               </div>
             ) : (

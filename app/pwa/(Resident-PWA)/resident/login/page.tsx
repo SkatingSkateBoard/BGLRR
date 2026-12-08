@@ -7,11 +7,9 @@ import { login } from "@/app/actions/auth";
 import { useState, useEffect } from "react";
 import type { FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { usePreviewMode } from "@/lib/usePreviewMode";
 
 export default function ResidentLoginPage() {
   const router = useRouter();
-  const previewMode = usePreviewMode();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -21,11 +19,6 @@ export default function ResidentLoginPage() {
 
   async function handleLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-
-    if (previewMode) {
-      router.push("/resident/dashboard?preview=1");
-      return;
-    }
 
     setLoading(true);
     setError("");
@@ -94,7 +87,6 @@ export default function ResidentLoginPage() {
 
           <form
             onSubmit={handleLogin}
-            data-preview-local={previewMode ? "true" : undefined}
             className="bg-white/0 flex flex-col p-7 w-screen md:w-115 text-white mt-10 mb-30"
           >
             {error && (

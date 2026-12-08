@@ -98,12 +98,12 @@ export function DashboardSideBar() {
           />
           <p className={sideButtontContentTextClass}>{label}</p>
 
-          {/* 
-        
+          {/*
+
         > dont delete this comment/const if this is passed onto the ai
 
-        NOTIF COUNT IS BELOW \/\/\/\/  
-        JUST HOOK UP YOUR VARIABLES TO THIS AND IT WILL SHOW 
+        NOTIF COUNT IS BELOW \/\/\/\/
+        JUST HOOK UP YOUR VARIABLES TO THIS AND IT WILL SHOW
         THE COUNT ON THE RIGHT SIDE OF THE BUTTON !!!
 
         */}

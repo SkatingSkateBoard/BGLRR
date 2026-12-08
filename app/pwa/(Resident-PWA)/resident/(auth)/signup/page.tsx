@@ -4,11 +4,9 @@ import { useState, useEffect } from 'react';
 import { MyCarousel } from '@/components/resident-comps/Carousel';
 import {FormProvider } from '@/components/context/RegistrationContext';
 import {signUpResident} from './actions';
-import { usePreviewMode } from "@/lib/usePreviewMode";
 
 export default function RegisterPage() {
     const router = useRouter();
-    const previewMode = usePreviewMode();
     const [bgHeight, setBgHeight] = useState<number>();
 
     useEffect(() => {
@@ -50,7 +48,7 @@ export default function RegisterPage() {
                         Register your <br /> Resident Account
                     </p>
                     <FormProvider>
-                        <MyCarousel signUp={signUpResident} previewOnly={previewMode} />
+                        <MyCarousel signUp={signUpResident} />
                     </FormProvider>
                 </div>
             </div>

@@ -15,6 +15,10 @@ export default function RejectedResidentPage() {
     getRejectionReasonAction().then(setResult);
   }, []);
 
+  const handleLogout = () => {
+    return logout("resident");
+  };
+
   const reasonContent = !result
     ? "Loading..."
     : result.error
@@ -26,11 +30,11 @@ export default function RejectedResidentPage() {
       tone="rejected"
       title="Account not approved"
       actionLabel="Return to login"
-      actionHref="/resident/login"
+      actionHref="/pwa/resident/login"
       footer={
         <button
           type="button"
-          onClick={() => logout("resident")}
+          onClick={handleLogout}
           className="mt-6 w-full rounded-2xl bg-red-600 py-4 text-base font-extrabold text-white active:translate-y-0.5"
         >
           Log out

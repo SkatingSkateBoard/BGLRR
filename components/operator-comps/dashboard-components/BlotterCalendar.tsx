@@ -127,21 +127,24 @@ export function BlotterCalendar() {
   const [ym, setYm] = React.useState<YearMonth>(currentYearMonth);
   const [items, setItems] = React.useState<BlotterRow[]>([]);
   const [blocked, setBlocked] = React.useState<Set<string>>(new Set());
-  const [isLoading, setIsLoading] = React.useState(true);
-  const [error, setError] = React.useState<string | null>(null);
+  const [loadState, setLoadState] = React.useState<{
+    key: string;
+    error: string | null;
+  } | null>(null);
   const [selectedDay, setSelectedDay] = React.useState<string | null>(null);
   const [togglingDay, setTogglingDay] = React.useState<string | null>(null);
   const [reloadKey, setReloadKey] = React.useState(0);
 
   const today = React.useMemo(() => manilaToday(), []);
+  const requestKey = `${JSON.stringify(ym)}:${reloadKey}`;
+  const isLoading = loadState?.key !== requestKey;
+  const error = loadState?.key === requestKey ? loadState.error : null;
 
   // Load appointments and blocked dates for the visible month together.
   React.useEffect(() => {
     let cancelled = false;
+    let requestError: string | null = null;
     const { from, to } = monthRange(ym);
-
-    setIsLoading(true);
-    setError(null);
 
     Promise.all([
       getBlotterCalendarAction({ from, to }),
@@ -152,7 +155,7 @@ export function BlotterCalendar() {
 
         if (!calendarRes.success) {
           setItems([]);
-          setError(calendarRes.error);
+          requestError = calendarRes.error;
           return;
         }
         setItems(calendarRes.data);
@@ -161,27 +164,29 @@ export function BlotterCalendar() {
           setBlocked(new Set(blockedRes.data));
         } else {
           setBlocked(new Set());
-          setError(blockedRes.error);
+          requestError = blockedRes.error;
         }
       })
       .catch(() => {
         if (!cancelled) {
           setItems([]);
-          setError("Could not load the calendar.");
+          requestError = "Could not load the calendar.";
         }
       })
       .finally(() => {
-        if (!cancelled) setIsLoading(false);
+        if (!cancelled) setLoadState({ key: requestKey, error: requestError });
       });
 
     return () => {
       cancelled = true;
     };
-  }, [ym, reloadKey]);
+  }, [ym, reloadKey, requestKey]);
+
+  const visibleItems = items;
 
   const byDay = React.useMemo(() => {
     const map = new Map<string, BlotterRow[]>();
-    for (const item of items) {
+    for (const item of visibleItems) {
       if (!item.appointment_date) continue;
       const list = map.get(item.appointment_date) ?? [];
       list.push(item);
@@ -191,15 +196,15 @@ export function BlotterCalendar() {
       list.sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
     }
     return map;
-  }, [items]);
+  }, [visibleItems]);
 
   /** Upcoming appointments in the visible month, shown when no day is selected. */
   const upcoming = React.useMemo(
     () =>
-      items
+      visibleItems
         .filter((i) => i.appointment_date && i.appointment_date >= today)
         .sort((a, b) => sortKey(a).localeCompare(sortKey(b))),
-    [items, today],
+    [visibleItems, today],
   );
 
   const cells = React.useMemo(() => {

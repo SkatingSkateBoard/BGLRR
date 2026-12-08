@@ -111,9 +111,7 @@ export async function operatorOrResponderLogin(identifier: string, password: str
   return { success: true as const };
 }
 
-export async function 
-
-isResidentVerified() {
+export async function isResidentVerified() {
   const supabase = await createClient();
   const { data: { user }, error: userError } = await supabase.auth.getUser();
   

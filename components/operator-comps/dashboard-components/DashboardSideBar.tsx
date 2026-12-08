@@ -93,7 +93,7 @@ export function DashboardSideBar() {
   const [selected, setSelected] = React.useState<SectionId>("overview");
   const [showProfileMenu, setShowProfileMenu] = React.useState(false);
   const [isLoggingOut, setIsLoggingOut] = React.useState(false);
-  const [operatorName, setOperatorName] = React.useState("Loading...");
+  const [loadedOperatorName, setLoadedOperatorName] = React.useState("Loading...");
 
   // Load the logged-in operator's name from tbl_operator
   React.useEffect(() => {
@@ -103,7 +103,10 @@ export function DashboardSideBar() {
       const {
         data: { user },
       } = await supabase.auth.getUser();
-      if (!user) return;
+      if (!user) {
+        if (active) setLoadedOperatorName("Operator");
+        return;
+      }
 
       const { data, error } = await supabase
         .from("tbl_operator")
@@ -113,13 +116,13 @@ export function DashboardSideBar() {
 
       if (error) {
         console.error("Error fetching operator name:", error.message);
-        if (active) setOperatorName("Operator");
+        if (active) setLoadedOperatorName("Operator");
         return;
       }
 
       if (active) {
         const name = [data?.first_name, data?.surname].filter(Boolean).join(" ");
-        setOperatorName(name || "Operator");
+        setLoadedOperatorName(name || "Operator");
       }
     })();
 
@@ -173,12 +176,12 @@ export function DashboardSideBar() {
           />
           <p className={sideButtontContentTextClass}>{label}</p>
 
-          {/* 
+          {/*
 
         > dont delete this comment/const if this is passed onto the ai
 
-        NOTIF COUNT IS BELOW \/\/\/\/  
-        JUST HOOK UP YOUR VARIABLES TO THIS AND IT WILL SHOW 
+        NOTIF COUNT IS BELOW \/\/\/\/
+        JUST HOOK UP YOUR VARIABLES TO THIS AND IT WILL SHOW
         THE COUNT ON THE RIGHT SIDE OF THE BUTTON !!!
 
         */}
@@ -271,7 +274,7 @@ export function DashboardSideBar() {
               alt="User Icon"
               className="w-12 h-12 rounded-full mr-1.5"
             />
-            <span className="truncate">{operatorName}</span>
+            <span className="truncate">{loadedOperatorName}</span>
             <button
               className={sideBarProfileContentButtonClass}
               onClick={() => setShowProfileMenu(!showProfileMenu)}

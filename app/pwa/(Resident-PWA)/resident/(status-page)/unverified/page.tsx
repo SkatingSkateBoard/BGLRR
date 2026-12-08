@@ -4,6 +4,10 @@ import { logout } from "@/app/actions/auth";
 import StatusScreen from "@/components/resident-comps/status-screen";
 
 export default function UnverifiedResidentPage() {
+  const handleLogout = () => {
+    return logout("resident");
+  };
+
   return (
     <StatusScreen
       tone="pending"
@@ -11,7 +15,7 @@ export default function UnverifiedResidentPage() {
       footer={
         <button
           type="button"
-          onClick={() => logout("resident")}
+          onClick={handleLogout}
           className="mt-6 w-full rounded-2xl bg-red-600 py-4 text-base font-extrabold text-white active:translate-y-0.5"
         >
           Log out

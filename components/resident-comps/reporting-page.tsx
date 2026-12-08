@@ -405,7 +405,6 @@ export default function ReportingDashboard() {
               {reportError}
             </p>
           )}
-
           {/* Matrix Grid Layout Matrix */}
           <div className="grid grid-cols-2 gap-x-6 gap-y-[1.6rem]">
             {categories.map((cat, index) => {

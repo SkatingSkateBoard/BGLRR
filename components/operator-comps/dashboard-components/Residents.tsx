@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import { createClient } from "@/utils/supabase/client";
 import { approveResident, rejectResident } from "@/app/actions/verify";
-import { usePreviewMode } from "@/lib/usePreviewMode";
 
 type AddressInfo = {
   id: number;
@@ -37,7 +36,6 @@ type Resident = {
 
 export function RegisteredScreen() {
   const supabase = createClient();
-  const previewMode = usePreviewMode();
 
   const [residents, setResidents] = useState<Resident[]>([]);
   const [loading, setLoading] = useState(true);
@@ -116,14 +114,6 @@ export function RegisteredScreen() {
   }, []);
 
   const handleStatusChange = async (id: number, actionType: "approve" | "reject", reason?: string) => {
-    if (previewMode) {
-      setResidents((prev) => prev.filter((resident) => resident.id !== id));
-      setSelectedResident(null);
-      setIsRejecting(false);
-      setReason("");
-      return;
-    }
-
     setBusyId(id);
     try {
       if (actionType === "approve") {

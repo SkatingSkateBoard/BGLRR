@@ -149,12 +149,7 @@ export default function BlotterReportingForm() {
         </div>
 
         <div className="rounded-3xl border border-amber-100 bg-linear-to-b from-amber-50 to-white p-5 shadow-[0_10px_24px_rgba(201,138,14,0.15)]">
-          <div className="mb-5 rounded-xl border border-amber-300 bg-amber-100 px-3 py-2 text-xs font-bold text-amber-900">
-            Preview only: reports are saved in this browser and are not synced
-            to a server.
-          </div>
-
-          <form onSubmit={handleSubmit} data-preview-local="true" className="space-y-5">
+          <form onSubmit={handleSubmit} className="space-y-5">
             <label className="block">
               <span className="mb-1.5 block text-sm font-extrabold">Blotter type</span>
               <select

@@ -51,12 +51,6 @@ const PERMISSION_LABELS: Record<PermissionKey, string> = {
   microphone: "Microphone",
 };
 
-const emergencyHistory = [
-  { id: "EM-1048", category: "Medikal", status: "Resolving", date: "Nov 21, 2026", detail: "Emergency response request" },
-  { id: "EM-1031", category: "Aksidente", status: "Resolved", date: "Nov 18, 2026", detail: "Road incident report" },
-  { id: "EM-0994", category: "Krimen", status: "Resolved", date: "Nov 12, 2026", detail: "Suspicious activity report" },
-];
-
 const getContext = (): Context => {
   const ua = navigator.userAgent;
   const isIOS = /iPad|iPhone|iPod/.test(ua);
@@ -162,10 +156,10 @@ const SettingRow = ({
 export function ResidentPanels({ panel, fullScreen = false }: ResidentPanelsProps) {
   const [announcements, setAnnouncements] = useState<AnnouncementRow[]>([]);
   const [emergencyHistory, setEmergencyHistory] = useState<EmergencyHistoryItem[]>([]);
-  const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+  const [hasLoadedHistory, setHasLoadedHistory] = useState(false);
+  const isLoadingHistory = panel === "history" && !hasLoadedHistory;
 
   const [swVersion, setSwVersion] = useState<string>("");
-
   
 
   const [notifPerm, setNotifPerm] = useState<PermState>("prompt");
@@ -187,19 +181,18 @@ export function ResidentPanels({ panel, fullScreen = false }: ResidentPanelsProp
     getAnnouncementsAction().then(setAnnouncements);
   }, [panel]);
 
-  //History 
+  // History
   useEffect(() => {
   if (panel !== "history") return;
 
   let cancelled = false;
-  setIsLoadingHistory(true);
 
   getResidentEmergencyHistoryAction()
     .then((rows) => {
       if (!cancelled) setEmergencyHistory(rows);
     })
     .finally(() => {
-      if (!cancelled) setIsLoadingHistory(false);
+      if (!cancelled) setHasLoadedHistory(true);
     });
 
   return () => {

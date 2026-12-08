@@ -13,12 +13,12 @@ export default function OtpPage() {
   const autoVerifiedRef = useRef(false);
 
   const [email, setEmail] = useState("");
-  const [otpSource, setOtpSource] = useState("");
   const [otpToken, setOtpToken] = useState("");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
   const [resending, setResending] = useState(false);
+  const displayedEmail = email;
 
   async function verifyCode(targetEmail: string, targetToken: string) {
     if (loading) return;
@@ -71,7 +71,6 @@ export default function OtpPage() {
     sessionStorage.setItem("signupEmail", verifiedEmail);
 
     setEmail(verifiedEmail);
-    setOtpSource(savedOtpSource || "signup");
 
     // If opened from the email button (?email=...&code=123456), auto-fill and verify
     if (urlCode && urlCode.length === 6 && !autoVerifiedRef.current) {
@@ -112,7 +111,7 @@ export default function OtpPage() {
   async function handleVerify(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    if (!email) {
+    if (!displayedEmail) {
       setError("Email was not found. Please try again.");
       return;
     }
@@ -122,7 +121,7 @@ export default function OtpPage() {
       return;
     }
 
-    await verifyCode(email, otpToken);
+    await verifyCode(displayedEmail, otpToken);
   }
 
   async function handleResend() {
@@ -197,7 +196,7 @@ export default function OtpPage() {
               </p>
 
               <p className="break-all text-sm font-bold text-blue-800">
-                {email || "your email address"}
+                {displayedEmail || "your email address"}
               </p>
             </div>
 

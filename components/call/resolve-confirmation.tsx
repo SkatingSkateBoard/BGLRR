@@ -60,7 +60,7 @@ export default function ResolveConfirm({ notes, onConfirm, onCancel }: Props) {
 
   return createPortal(
     <div className="fixed inset-0 z-[10000] flex items-end justify-center bg-black/60">
-      <div className="flex max-h-[90dvh] w-full max-w-md flex-col rounded-t-2xl bg-white text-slate-900 shadow-2xl">
+      <div className="flex max-h-[90dvh] w-full max-w-md flex-col rounded-t-3xl border border-white/80 bg-linear-to-b from-white to-[#e3eaf3] text-slate-900 shadow-[0_-8px_28px_rgba(15,23,42,0.3),inset_0_1px_0_rgba(255,255,255,0.95)]">
         <div className="overflow-y-auto p-5">
           <h2 className="text-lg font-bold">Mark this emergency as resolved?</h2>
           <p className="mt-1 text-sm text-slate-600">
@@ -81,7 +81,7 @@ export default function ResolveConfirm({ notes, onConfirm, onCancel }: Props) {
             <img
               src={preview}
               alt="Resolved scene"
-              className="mt-4 max-h-56 w-full rounded-xl bg-slate-100 object-contain"
+              className="mt-4 max-h-56 w-full rounded-xl border border-slate-300 bg-slate-200 object-contain shadow-[inset_0_2px_5px_rgba(15,23,42,0.15)]"
             />
           )}
 
@@ -89,7 +89,7 @@ export default function ResolveConfirm({ notes, onConfirm, onCancel }: Props) {
             type="button"
             onClick={() => inputRef.current?.click()}
             disabled={busy}
-            className="mt-4 w-full rounded-xl border border-slate-300 px-4 py-3 text-sm font-semibold disabled:opacity-60"
+            className="mt-4 min-h-12 w-full rounded-xl border border-[#b7c3d1] bg-linear-to-b from-white to-[#d9e2ec] px-4 py-3 text-sm font-bold text-slate-700 shadow-[0_4px_8px_rgba(37,52,73,0.18),inset_0_1px_0_rgba(255,255,255,0.95),inset_0_-2px_0_rgba(54,73,98,0.14)] transition duration-100 active:translate-y-0.5 active:shadow-[0_1px_3px_rgba(37,52,73,0.16),inset_0_2px_4px_rgba(54,73,98,0.2)] disabled:cursor-not-allowed disabled:opacity-60"
           >
             {photo ? 'Retake photo' : 'Take photo (optional)'}
           </button>
@@ -97,12 +97,12 @@ export default function ResolveConfirm({ notes, onConfirm, onCancel }: Props) {
           {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
         </div>
 
-        <div className="flex gap-3 border-t border-slate-200 p-5 pb-[calc(env(safe-area-inset-bottom)+1.25rem)]">
+        <div className="flex gap-3 border-t border-[#bcc8d6] bg-linear-to-b from-[#f3f6fa] to-[#d7e0eb] p-5 pb-[calc(env(safe-area-inset-bottom)+1.25rem)] shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]">
           <button
             type="button"
             onClick={onCancel}
             disabled={busy}
-            className="flex-1 rounded-xl border border-slate-300 px-4 py-3 text-sm font-semibold disabled:opacity-60"
+            className="min-h-12 flex-1 rounded-xl border border-[#b7c3d1] bg-linear-to-b from-white to-[#d9e2ec] px-4 py-3 text-sm font-bold text-slate-700 shadow-[0_4px_8px_rgba(37,52,73,0.18),inset_0_1px_0_rgba(255,255,255,0.95),inset_0_-2px_0_rgba(54,73,98,0.14)] transition duration-100 active:translate-y-0.5 active:shadow-[0_1px_3px_rgba(37,52,73,0.16),inset_0_2px_4px_rgba(54,73,98,0.2)] disabled:cursor-not-allowed disabled:opacity-60"
           >
             Cancel
           </button>
@@ -110,7 +110,7 @@ export default function ResolveConfirm({ notes, onConfirm, onCancel }: Props) {
             type="button"
             onClick={confirm}
             disabled={busy}
-            className="flex-1 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-bold text-white disabled:opacity-60"
+            className="min-h-12 flex-1 rounded-xl border border-[#0b704d] bg-linear-to-b from-[#45c991] to-[#08734f] px-4 py-3 text-sm font-bold text-white shadow-[0_5px_10px_rgba(8,115,79,0.3),inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-2px_0_rgba(0,0,0,0.16)] transition duration-100 active:translate-y-0.5 active:shadow-[0_2px_4px_rgba(8,115,79,0.26),inset_0_2px_5px_rgba(0,50,35,0.38)] disabled:cursor-not-allowed disabled:opacity-60"
           >
             {busy ? 'Resolving…' : 'Confirm resolve'}
           </button>

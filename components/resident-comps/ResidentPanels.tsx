@@ -1,9 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
 import { getAnnouncementsAction, type AnnouncementRow } from "@/app/actions/announcement-actions";
-import { usePreviewMode } from "@/lib/usePreviewMode";
 
 export type ResidentPanel = "account" | "history" | "announcements";
 
@@ -19,23 +17,15 @@ const emergencyHistory = [
 ];
 
 export function ResidentPanels({ panel, fullScreen = false }: ResidentPanelsProps) {
-  const router = useRouter();
-  const previewMode = usePreviewMode();
   const [announcements, setAnnouncements] = useState<AnnouncementRow[]>([]);
-  const [selectedSetting, setSelectedSetting] = useState<string | null>(null);
 
   useEffect(() => {
-    const isPreviewSession =
-      process.env.NODE_ENV !== "production" &&
-      (previewMode ||
-        document.cookie.split("; ").includes("bglrr_preview=1") ||
-        new URLSearchParams(window.location.search).get("preview") === "1");
-    if (panel !== "announcements" || isPreviewSession) return;
+    if (panel !== "announcements") return;
 
     getAnnouncementsAction().then((rows) => {
       setAnnouncements(rows);
     });
-  }, [panel, previewMode]);
+  }, [panel]);
 
   const title =
     panel === "account"
@@ -50,13 +40,7 @@ export function ResidentPanels({ panel, fullScreen = false }: ResidentPanelsProp
         {fullScreen ? (
           <button
             type="button"
-            onClick={() => {
-              if (previewMode) {
-                router.push("/resident/dashboard?preview=1");
-              } else {
-                window.history.back();
-              }
-            }}
+            onClick={() => window.history.back()}
             className="mb-6 inline-flex items-center gap-2 rounded-full bg-zinc-100 px-4 py-2 text-sm font-bold text-zinc-800"
           >
             <span aria-hidden="true">←</span> Back
@@ -91,9 +75,6 @@ export function ResidentPanels({ panel, fullScreen = false }: ResidentPanelsProp
                 <button
                   key={label}
                   type="button"
-                  onClick={() => {
-                    if (previewMode) setSelectedSetting(label);
-                  }}
                   className={`flex w-full items-center justify-between px-4 py-4 text-left ${index > 0 ? "border-t border-zinc-200" : ""}`}
                 >
                   <span>
@@ -105,19 +86,8 @@ export function ResidentPanels({ panel, fullScreen = false }: ResidentPanelsProp
               ))}
             </div>
 
-            {previewMode && selectedSetting && (
-              <p role="status" className="rounded-xl bg-blue-50 p-3 text-sm text-blue-900">
-                {selectedSetting === "Delete account"
-                  ? "Account deletion is disabled in preview."
-                  : `${selectedSetting} opened in preview. No changes are saved.`}
-              </p>
-            )}
-
             <button
               type="button"
-              onClick={() => {
-                if (previewMode) setSelectedSetting("Delete account");
-              }}
               className="w-full rounded-xl border border-red-200 py-3 font-bold text-red-600"
             >
               Delete account

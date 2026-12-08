@@ -38,6 +38,7 @@ export default function ReportingPage() {
   // replace() keeps Back from returning here during an active emergency.
   useEffect(() => {
     if (isVerified !== "verified") return;
+
     let cancelled = false;
 
     getActiveEmergencyCall().then((active) => {

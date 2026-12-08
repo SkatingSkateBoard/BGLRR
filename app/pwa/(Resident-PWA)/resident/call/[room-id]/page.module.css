@@ -83,5 +83,5 @@
 .disconnect {
   border-color: #a42e37;
   color: white;
-  background: linear-gradient(145deg, #e46067, var(--resident-danger));
+  background: linear-gradient(145deg, #eb8085, var(--resident-danger, #b4232f));
 }

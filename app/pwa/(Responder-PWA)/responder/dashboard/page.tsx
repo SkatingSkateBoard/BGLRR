@@ -6,6 +6,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { RefreshCw } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
 import { savePushSubscription } from '@/app/actions/notify';
 import {
@@ -47,12 +48,12 @@ function timeAgo(iso: string) {
 }
 
 const STATUS_STYLES: Record<PushStatus, string> = {
-  checking: 'bg-slate-100 text-slate-600 ring-slate-200',
-  subscribed: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
-  unsubscribed: 'bg-amber-50 text-amber-700 ring-amber-200',
-  denied: 'bg-red-50 text-red-700 ring-red-200',
-  unsupported: 'bg-slate-100 text-slate-600 ring-slate-200',
-  insecure: 'bg-red-50 text-red-700 ring-red-200',
+  checking: 'bg-linear-to-b from-white to-slate-200 text-slate-600 ring-slate-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),inset_0_-1px_0_rgba(15,23,42,0.12)]',
+  subscribed: 'bg-linear-to-b from-emerald-50 to-emerald-200 text-emerald-800 ring-emerald-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),inset_0_-1px_0_rgba(6,78,59,0.12)]',
+  unsubscribed: 'bg-linear-to-b from-amber-50 to-amber-200 text-amber-800 ring-amber-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),inset_0_-1px_0_rgba(120,53,15,0.12)]',
+  denied: 'bg-linear-to-b from-red-50 to-red-200 text-red-800 ring-red-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),inset_0_-1px_0_rgba(127,29,29,0.12)]',
+  unsupported: 'bg-linear-to-b from-white to-slate-200 text-slate-600 ring-slate-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),inset_0_-1px_0_rgba(15,23,42,0.12)]',
+  insecure: 'bg-linear-to-b from-red-50 to-red-200 text-red-800 ring-red-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),inset_0_-1px_0_rgba(127,29,29,0.12)]',
 };
 
 const STATUS_LABEL: Record<PushStatus, string> = {
@@ -64,6 +65,21 @@ const STATUS_LABEL: Record<PushStatus, string> = {
   insecure: 'Needs HTTPS',
 };
 
+const ACTION_BUTTON_CLASS =
+  'inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-bold transition duration-100 active:translate-y-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50';
+const SECONDARY_BUTTON_CLASS =
+  `${ACTION_BUTTON_CLASS} border-[#b7c3d1] bg-linear-to-b from-white to-[#d9e2ec] text-slate-700 shadow-[0_4px_8px_rgba(37,52,73,0.18),inset_0_1px_0_rgba(255,255,255,0.95),inset_0_-2px_0_rgba(54,73,98,0.14)] hover:from-white hover:to-[#e8eef5] active:shadow-[0_1px_3px_rgba(37,52,73,0.16),inset_0_2px_4px_rgba(54,73,98,0.2)] focus-visible:outline-slate-600`;
+const RED_BUTTON_CLASS =
+  `${ACTION_BUTTON_CLASS} border-[#a92828] bg-linear-to-b from-[#f05b5b] to-[#a92323] text-white shadow-[0_5px_10px_rgba(169,35,35,0.32),inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-2px_0_rgba(0,0,0,0.16)] hover:from-[#fa7070] hover:to-[#b72a2a] active:shadow-[0_2px_4px_rgba(169,35,35,0.28),inset_0_2px_5px_rgba(80,10,10,0.38)] focus-visible:outline-red-700`;
+const GREEN_BUTTON_CLASS =
+  `${ACTION_BUTTON_CLASS} border-[#0b704d] bg-linear-to-b from-[#45c991] to-[#08734f] text-white shadow-[0_5px_10px_rgba(8,115,79,0.3),inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-2px_0_rgba(0,0,0,0.16)] hover:from-[#59d8a2] hover:to-[#0a8058] active:shadow-[0_2px_4px_rgba(8,115,79,0.26),inset_0_2px_5px_rgba(0,50,35,0.38)] focus-visible:outline-emerald-800`;
+const DARK_BUTTON_CLASS =
+  `${ACTION_BUTTON_CLASS} border-[#14243a] bg-linear-to-b from-[#627590] to-[#253953] text-white shadow-[0_5px_10px_rgba(15,23,42,0.3),inset_0_1px_0_rgba(255,255,255,0.35),inset_0_-2px_0_rgba(0,0,0,0.22)] hover:from-[#7185a0] hover:to-[#304762] active:shadow-[0_2px_4px_rgba(15,23,42,0.24),inset_0_2px_5px_rgba(0,0,0,0.38)] focus-visible:outline-slate-900`;
+const RAISED_PANEL_CLASS =
+  'rounded-2xl border border-white/90 bg-linear-to-b from-white to-[#e4eaf2] shadow-[0_8px_18px_rgba(31,47,70,0.15),0_2px_3px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95),inset_0_-2px_0_rgba(54,73,98,0.08)]';
+const INSET_PANEL_CLASS =
+  'rounded-2xl border border-[#cbd5e1] bg-[#e8edf4] shadow-[inset_0_2px_5px_rgba(26,39,56,0.12),inset_0_-1px_0_rgba(255,255,255,0.7)]';
+
 // Per-emergency call state on this device: 'autojoin' (Join tapped) or 'joined'.
 const callKey = (id: number) => `responder-call-${id}`;
 
@@ -71,7 +87,7 @@ export default function ResponderDashboardPage() {
   const router = useRouter();
   const [supabase] = useState(() => createClient());
 
-  const [standby, setStandby] = useState<EmergencyRow[]>([]);
+ const [standby, setStandby] = useState<EmergencyRow[]>([]);
   const [active, setActive] = useState<EmergencyRow | null>(null);
   const [details, setDetails] = useState<AssignmentDetails | null>(null);
   const [loading, setLoading] = useState(true);
@@ -299,6 +315,7 @@ export default function ResponderDashboardPage() {
   // sheet shows any error and keeps the draft if this fails.
   const handleResolve = async (notes: string, photo: File | null): Promise<ResolveResult> => {
     if (!active) return { success: false, error: 'No active emergency.' };
+
     const id = active.id;
     setBusyId(id);
     setBanner(null);
@@ -321,7 +338,7 @@ export default function ResponderDashboardPage() {
 
   if (openingCall) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-100 text-sm text-slate-500">
+      <div className="flex min-h-[100dvh] items-center justify-center bg-white px-4 text-center text-sm text-slate-500">
         Opening your call…
       </div>
     );
@@ -330,27 +347,37 @@ export default function ResponderDashboardPage() {
   const pushDisabled = subscribing || pushStatus === 'unsupported' || pushStatus === 'insecure';
 
   return (
-    <div className="flex min-h-screen flex-col bg-slate-100 text-slate-900">
-      <header className="bg-slate-900 px-5 pb-4 pt-6 text-white">
-        <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-red-300">Live dispatch</p>
-        <h1 className="mt-0.5 text-xl font-extrabold">Responder Dashboard</h1>
-        <p className="text-xs text-slate-400">Barangay Greater Lagro (BGLRR)</p>
-        <form action={() => logout('responder')}>
-          <button type="submit" className="mt-3 rounded-xl border border-white/20 px-3 py-1.5 text-xs font-semibold text-white">
-            Log out
-          </button>
-        </form>
+    <div className="flex min-h-[100dvh] flex-col overflow-x-hidden bg-white text-slate-900">
+      <header className="sticky top-0 z-30 border-b-2 border-[#0b1423] bg-linear-to-b from-[#2f4565] to-[#15243a] px-4 pb-4 pt-[calc(env(safe-area-inset-top)+1rem)] text-white shadow-[0_5px_12px_rgba(15,23,42,0.28),inset_0_1px_0_rgba(255,255,255,0.24)] sm:px-6">
+        <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.14em] text-red-300">
+              <span className="h-2 w-2 shrink-0 rounded-full bg-red-500" aria-hidden="true" />
+              Live dispatch
+            </p>
+            <h1 className="mt-1 truncate text-lg font-extrabold sm:text-xl">Responder Dashboard</h1>
+            <p className="truncate text-xs text-slate-400">Barangay Greater Lagro (BGLRR)</p>
+          </div>
+          <form action={() => logout('responder')} className="shrink-0">
+            <button
+              type="submit"
+              className={`${DARK_BUTTON_CLASS} px-3 text-xs font-semibold`}
+            >
+              Log out
+            </button>
+          </form>
+        </div>
       </header>
 
-      <main className="flex flex-1 flex-col gap-4 overflow-auto p-4 pb-40">
+      <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4 px-4 py-4 pb-32 sm:gap-5 sm:px-6 sm:py-6 sm:pb-36">
         {/* Dispatch alerts: push subscription for this device */}
-        <section className="space-y-3 rounded-3xl border border-slate-200 bg-white p-4 shadow-sm">
-          <div className="flex items-center justify-between">
-            <div>
+        <section className={`${RAISED_PANEL_CLASS} space-y-3 p-4 sm:p-5`}>
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
               <h2 className="text-sm font-bold">Dispatch alerts</h2>
-              <p className="text-xs text-slate-500">Get alerted when an emergency goes on standby.</p>
+              <p className="mt-1 text-xs leading-relaxed text-slate-500">Get alerted when an emergency goes on standby.</p>
             </div>
-            <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset ${STATUS_STYLES[pushStatus]}`}>
+            <span className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-semibold ring-1 ring-inset ${STATUS_STYLES[pushStatus]}`}>
               {STATUS_LABEL[pushStatus]}
             </span>
           </div>
@@ -358,7 +385,7 @@ export default function ResponderDashboardPage() {
           <button
             onClick={handleEnableAlerts}
             disabled={pushDisabled}
-            className="w-full rounded-2xl bg-red-600 py-3 text-sm font-bold text-white transition hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-50"
+            className={`${RED_BUTTON_CLASS} w-full`}
           >
             {subscribing
               ? 'Enabling alerts…'
@@ -380,10 +407,10 @@ export default function ResponderDashboardPage() {
         {banner && (
           <div
             role="status"
-            className={`rounded-xl border px-4 py-3 text-sm font-medium ${
+            className={`break-words rounded-2xl border px-4 py-3 text-sm font-medium shadow-[0_5px_12px_rgba(31,47,70,0.12),inset_0_1px_0_rgba(255,255,255,0.8)] ${
               banner.type === 'success'
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                : 'border-red-200 bg-red-50 text-red-800'
+                ? 'border-emerald-300 bg-linear-to-b from-emerald-50 to-emerald-100 text-emerald-900'
+                : 'border-red-300 bg-linear-to-b from-red-50 to-red-100 text-red-900'
             }`}
           >
             {banner.text}
@@ -391,7 +418,7 @@ export default function ResponderDashboardPage() {
         )}
 
         {loading ? (
-          <p className="text-sm text-slate-500">Loading…</p>
+          <p role="status" className={`${RAISED_PANEL_CLASS} p-6 text-center text-sm text-slate-500`}>Loading dispatch…</p>
         ) : active ? (
           <>
             {/* Shares this responder's GPS from claim onward, not only during the call. */}
@@ -404,13 +431,19 @@ export default function ResponderDashboardPage() {
       </main>
 
       {active && (
-        <div className="fixed inset-x-0 bottom-0 border-t border-slate-200 bg-white px-4 pb-6 pt-3">
-          <button
-            onClick={() => handleJoin(active.id)}
-            className="block w-full rounded-2xl bg-slate-900 py-3.5 text-center text-sm font-bold text-white"
-          >
-            Join voice call
-          </button>
+        <div className="fixed inset-x-0 bottom-0 z-40 border-t-2 border-[#b7c3d1] bg-linear-to-b from-[#f7faff] to-[#dce4ee] px-4 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] pt-3 shadow-[0_-8px_24px_rgba(15,23,42,0.18),inset_0_1px_0_rgba(255,255,255,0.95)]">
+          <div className="mx-auto flex w-full max-w-3xl items-center gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-800">Voice call ready</p>
+              <p className="truncate text-xs text-slate-500">Emergency #{active.id}</p>
+            </div>
+            <button
+              onClick={() => handleJoin(active.id)}
+              className={`${DARK_BUTTON_CLASS} min-w-36 sm:min-w-44`}
+            >
+              Join voice call
+            </button>
+          </div>
         </div>
       )}
     </div>
@@ -434,46 +467,50 @@ function ActiveAssignment({
       : null;
 
   return (
-    <section className="space-y-4 rounded-3xl border-2 border-emerald-500 bg-white p-5 shadow-sm">
-      <div className="flex items-center justify-between">
-        <span className="rounded-full bg-emerald-600 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-white">
-          Your assignment
-        </span>
+    <section className="space-y-4 rounded-2xl border-2 border-[#16825d] bg-linear-to-b from-white to-[#e9f4ef] p-4 shadow-[0_10px_22px_rgba(20,90,66,0.18),inset_0_1px_0_rgba(255,255,255,0.95),inset_0_-2px_0_rgba(20,90,66,0.1)] sm:space-y-5 sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="rounded-full border border-emerald-800 bg-linear-to-b from-emerald-500 to-emerald-800 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-white shadow-[0_2px_4px_rgba(6,78,59,0.25),inset_0_1px_0_rgba(255,255,255,0.3)]">
+            Your assignment
+          </span>
+          <span className="rounded-full border border-red-200 bg-linear-to-b from-red-50 to-red-100 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-red-800 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]">
+            {emergency.category}
+          </span>
+        </div>
         <span className="text-xs text-slate-500">
           #{emergency.id} · {timeAgo(emergency.created_at)}
         </span>
       </div>
 
-      <div>
-        <span className="rounded-full bg-red-600 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-white">
-          {emergency.category}
-        </span>
-      </div>
+      <div className="grid gap-3 md:grid-cols-2">
+        {/* Resident details */}
+        <div className={`${INSET_PANEL_CLASS} min-w-0 p-4`}>
+          <h3 className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-slate-500">Resident</h3>
+          <p className="mt-1 break-words text-base font-semibold text-slate-900">
+            {details?.resident?.name ?? 'Loading…'}
+          </p>
+          {details?.resident?.contact && (
+            <a
+              href={`tel:${details.resident.contact}`}
+              className={`${SECONDARY_BUTTON_CLASS} mt-2 break-all text-emerald-700 focus-visible:outline-emerald-600`}
+            >
+              Call {details.resident.contact}
+            </a>
+          )}
+          <p className="mt-3 break-words text-sm leading-relaxed text-slate-700">
+            {emergency.resident_description || 'No description provided.'}
+          </p>
+        </div>
 
-      {/* Resident details */}
-      <div className="rounded-2xl bg-slate-50 p-4">
-        <h3 className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-slate-500">Resident</h3>
-        <p className="mt-1 text-sm font-semibold text-slate-900">
-          {details?.resident?.name ?? 'Loading…'}
-        </p>
-        {details?.resident?.contact && (
-          <a href={`tel:${details.resident.contact}`} className="mt-1 inline-block text-sm font-semibold text-emerald-700">
-            {details.resident.contact}
-          </a>
-        )}
-        <p className="mt-2 text-[15px] leading-relaxed text-slate-700">
-          {emergency.resident_description || 'No description provided.'}
-        </p>
-      </div>
-
-      {/* Operator notes */}
-      <div className="rounded-2xl bg-slate-50 p-4">
-        <h3 className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-slate-500">Operator notes</h3>
-        <p className="mt-1 whitespace-pre-wrap text-sm text-slate-700">
-          {details === null
-            ? 'Loading…'
-            : details.operatorNotes?.trim() || 'No operator notes.'}
-        </p>
+        {/* Operator notes */}
+        <div className={`${INSET_PANEL_CLASS} min-w-0 p-4`}>
+          <h3 className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-slate-500">Operator notes</h3>
+          <p className="mt-2 break-words whitespace-pre-wrap text-sm leading-relaxed text-slate-700">
+            {details === null
+              ? 'Loading…'
+              : details.operatorNotes?.trim() || 'No operator notes.'}
+          </p>
+        </div>
       </div>
 
       {emergency.photo_emergency && (
@@ -481,18 +518,18 @@ function ActiveAssignment({
         <img
           src={emergency.photo_emergency}
           alt="Emergency photo"
-          className="h-40 w-full rounded-2xl object-cover"
+          className="aspect-[16/9] max-h-80 w-full rounded-2xl border border-white object-cover shadow-[0_5px_12px_rgba(31,47,70,0.22),inset_0_1px_0_rgba(255,255,255,0.4)]"
         />
       )}
 
       {/* Resident location: the pin from the resident's device, not yours */}
       {coords && (
         <div className="space-y-2.5">
-          <div className="flex flex-wrap items-center gap-2 rounded-xl bg-slate-100 px-3 py-2 font-mono text-xs text-slate-700">
+          <div className={`${INSET_PANEL_CLASS} flex flex-col gap-1 px-3 py-2 font-mono text-xs text-slate-700 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2`}>
             <span className="font-sans font-semibold text-slate-500">Resident location</span>
-            {coords.lat.toFixed(5)}, {coords.lng.toFixed(5)}
+            <span className="break-all">{coords.lat.toFixed(5)}, {coords.lng.toFixed(5)}</span>
             <span className="font-sans text-slate-400">
-              · updated {timeAgo(emergency.updated_at ?? emergency.created_at)}
+              Updated {timeAgo(emergency.updated_at ?? emergency.created_at)}
             </span>
           </div>
           <CopyMapLink lat={coords.lat} lng={coords.lng} />
@@ -529,7 +566,7 @@ function CopyMapLink({ lat, lng }: { lat: number; lng: number }) {
       <button
         type="button"
         onClick={copy}
-        className="w-full rounded-2xl border border-slate-200 bg-white py-3 text-sm font-bold text-slate-800"
+        className={`${SECONDARY_BUTTON_CLASS} w-full`}
       >
         {copied ? 'Link copied' : 'Copy map link'}
       </button>
@@ -556,24 +593,29 @@ function StandbyList({
 }) {
   return (
     <section className="space-y-3">
-      <div className="flex items-center justify-between">
-        <h2 className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-slate-500">
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-xs font-extrabold uppercase tracking-[0.12em] text-slate-500">
           On standby ({items.length})
         </h2>
-        <button onClick={onRefresh} className="text-xs font-semibold text-slate-500 underline underline-offset-2">
+        <button
+          type="button"
+          onClick={onRefresh}
+          className={`${SECONDARY_BUTTON_CLASS} px-3 py-2.5 text-xs`}
+        >
+          <RefreshCw className="h-4 w-4" aria-hidden="true" />
           Refresh
         </button>
       </div>
 
       {items.length === 0 ? (
-        <div className="rounded-3xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center text-sm text-slate-500">
+        <div className={`${INSET_PANEL_CLASS} border-dashed px-5 py-10 text-center text-sm leading-relaxed text-slate-500 sm:px-6 sm:py-12`}>
           No emergencies on standby right now.
         </div>
       ) : (
         items.map((item) => (
-          <article key={item.id} className="space-y-3 rounded-3xl border-l-[6px] border-red-600 bg-white p-5 shadow-sm">
-            <div className="flex items-center justify-between">
-              <span className="rounded-full bg-red-600 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-white">
+          <article key={item.id} className={`${RAISED_PANEL_CLASS} space-y-3 border-l-4 border-l-red-600 p-4 sm:p-5`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="rounded-full border border-red-800 bg-linear-to-b from-[#f05b5b] to-[#a92323] px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-white shadow-[0_2px_4px_rgba(169,35,35,0.25),inset_0_1px_0_rgba(255,255,255,0.35)]">
                 {item.category}
               </span>
               <span className="text-xs text-slate-500">
@@ -581,26 +623,26 @@ function StandbyList({
               </span>
             </div>
 
-            <p className="text-sm leading-relaxed text-slate-700">
+            <p className="break-words text-sm leading-relaxed text-slate-700">
               {item.resident_description || 'No description provided.'}
             </p>
 
             {item.photo_emergency && (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={item.photo_emergency} alt="Emergency photo" className="h-36 w-full rounded-2xl object-cover" />
+              <img src={item.photo_emergency} alt="Emergency photo" className="aspect-[16/9] max-h-72 w-full rounded-2xl object-cover" />
             )}
 
             {item.current_latitude != null && item.current_longitude != null && (
-              <div className="inline-flex items-center gap-2 rounded-xl bg-slate-100 px-3 py-1.5 font-mono text-xs text-slate-700">
+              <div className={`${INSET_PANEL_CLASS} flex flex-col gap-1 px-3 py-2 font-mono text-xs text-slate-700 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2`}>
                 <span className="font-sans font-semibold text-slate-500">Location</span>
-                {item.current_latitude.toFixed(5)}, {item.current_longitude.toFixed(5)}
+                <span className="break-all">{item.current_latitude.toFixed(5)}, {item.current_longitude.toFixed(5)}</span>
               </div>
             )}
 
             <button
               onClick={() => onClaim(item.id)}
               disabled={busyId === item.id}
-              className="w-full rounded-2xl bg-emerald-600 py-3.5 text-sm font-bold text-white disabled:opacity-50"
+              className={`${GREEN_BUTTON_CLASS} w-full`}
             >
               {busyId === item.id ? 'Claiming…' : 'Claim emergency'}
             </button>
