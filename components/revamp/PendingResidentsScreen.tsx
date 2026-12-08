@@ -1,4 +1,4 @@
-"use client";
+/* "use client";
 
 import { useState, useEffect } from "react";
 import { DynamicIcon } from "lucide-react/dynamic";
@@ -214,7 +214,7 @@ export function PendingResidentsScreen({
             className={`${catergoryHeaderLabelsClass} grid-cols-[0.6fr_1.5fr_0.60fr]`}
           >
             {" "}
-            {/* do NOT change the grid-col sizes (formatting reason) ^^^ */}
+            {/* do NOT change the grid-col sizes (formatting reason) ^^^ }
             <p className="flex justify-start">Date</p>
             <p>Email</p>
           </div>
@@ -288,7 +288,7 @@ export function PendingResidentsScreen({
                 </p>
                 <div className={contentListBoxClass}>
                   {" "}
-                  {/*This is in list format but if you want to change the format, you have to adjust the class since px is at 8. don't delete this message*/}
+                  {/*This is in list format but if you want to change the format, you have to adjust the class since px is at 8. don't delete this message}
                   <li>placeholder</li>
                   <li>placeholder</li>
                   <li>placeholder</li>
@@ -313,3 +313,4 @@ export function PendingResidentsScreen({
     </div>
   );
 }
+*/

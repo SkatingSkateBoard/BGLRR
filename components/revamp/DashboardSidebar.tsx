@@ -1,4 +1,4 @@
-"use client";
+/* "use client";
 
 import { inter } from "@/app/fonts";
 import { DynamicIcon, IconName } from "lucide-react/dynamic";
@@ -123,7 +123,7 @@ export function DashboardSideBar() {
         JUST HOOK UP YOUR VARIABLES TO THIS AND IT WILL SHOW 
         THE COUNT ON THE RIGHT SIDE OF THE BUTTON !!!
 
-        */}
+        }
 
           {count > 0 && (
             <div className={sideButtonNotifClass}>
@@ -184,7 +184,7 @@ export function DashboardSideBar() {
           <div className={sideSectionClass}>
             <h1 className={sideHeaderTitleClass}>Manage</h1>
             {renderSideButton("layout-grid", "Overview", 0)}{" "}
-            {/* this has no notification. ^^^ */}
+            {/* this has no notification. ^^^ }
             {renderSideButton("cross", "Emergencies", 12)}
             {renderSideButton("scroll", "History", 0)}
           </div>
@@ -206,9 +206,9 @@ export function DashboardSideBar() {
           <div className={sideSectionClass}>
             <h1 className={sideHeaderTitleClass}>Tools</h1>
             {renderSideButton("megaphone", "Announcements", 0)}
-            {/* this has no notification. ^^^ */}
+            {/* this has no notification. ^^^ }
             {renderSideButton("download", "Export Summary", 0)}{" "}
-            {/* this has no notification. ^^^ */}
+            {/* this has no notification. ^^^ }
           </div>
         </div>
         <div className={`${sideBarProfileClass} relative`}>
@@ -250,3 +250,4 @@ export function DashboardSideBar() {
     </div>
   );
 }
+*/
