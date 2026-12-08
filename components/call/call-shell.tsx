@@ -80,7 +80,7 @@ export function useCallPresence(): CallPresence {
   return useContext(CallPresenceContext);
 }
 
-// Two looks. Resident matches the light dashboard. Responder is a dark control-room style.
+// Resident and responder call screens use the same light visual theme.
 const THEMES = {
   resident: {
     shell: 'flex h-dvh flex-col bg-white text-[#0a0a0a]',
@@ -99,20 +99,20 @@ const THEMES = {
     warn: 'text-[#b35708]',
   },
   responder: {
-    shell: 'flex h-dvh flex-col bg-slate-950 text-white',
-    eyebrow: 'text-cyan-300',
-    pill: 'border-cyan-400/40 bg-cyan-400/10 text-cyan-300',
-    tabOn: 'bg-cyan-400 text-slate-950',
-    tabOff: 'bg-slate-800 text-slate-300',
-    surface: 'rounded-2xl border border-slate-800 bg-slate-900',
-    muted: 'text-slate-400',
-    iconBox: 'bg-cyan-400/10 text-cyan-300 ring-1 ring-cyan-400/30',
-    chipOn: 'border-cyan-400/40 bg-cyan-400/10 text-cyan-300',
-    chipOff: 'border-slate-700 bg-slate-900 text-slate-500',
-    primary: 'bg-cyan-400 text-slate-950 hover:bg-cyan-300',
-    error: 'text-red-300',
-    notice: 'text-emerald-300',
-    warn: 'text-amber-300',
+    shell: 'flex h-dvh flex-col bg-white text-[#0a0a0a]',
+    eyebrow: 'text-[#b52626]',
+    pill: 'border-[#cf6a0c]/40 bg-[#fff1e0] text-[#b35708]',
+    tabOn: 'bg-[#111] text-white',
+    tabOff: 'bg-zinc-100 text-zinc-600',
+    surface: 'rounded-[26px] border border-zinc-200 bg-zinc-50',
+    muted: 'text-zinc-500',
+    iconBox: 'bg-[#14a186]/10 text-[#0d8369]',
+    chipOn: 'border-[#14a186]/40 bg-[#14a186]/10 text-[#0d8369]',
+    chipOff: 'border-zinc-200 bg-white text-zinc-400',
+    primary: 'bg-[#111] text-white hover:bg-black',
+    error: 'text-[#b42318]',
+    notice: 'text-[#0d8369]',
+    warn: 'text-[#b35708]',
   },
 };
 

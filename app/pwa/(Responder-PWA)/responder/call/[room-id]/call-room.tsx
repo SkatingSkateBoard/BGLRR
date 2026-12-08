@@ -14,6 +14,7 @@ import {
 import CallShell from '@/components/call/call-shell';
 import NotesPanel from '@/components/call/notes-panel';
 import type { LatLng } from '@/app/hooks/useLiveLocation';
+import ResidentStyleCallPanel from '@/components/call/resident-style-call-panel';
 
 const DASHBOARD = '/pwa/responder/dashboard';
 
@@ -124,6 +125,7 @@ export default function CallRoom({ emergencyId }: { emergencyId: number }) {
       otherFallback={coords}
       fetchRoute={(from, to) => getRouteToResident(emergencyId, from, to)}
       notesSlot={<NotesPanel emergencyId={emergencyId} onResolve={handleResolve} />}
+      callPanel={<ResidentStyleCallPanel roomId={`emergency-${emergencyId}`} role="responder" />}
     />
   );
 }

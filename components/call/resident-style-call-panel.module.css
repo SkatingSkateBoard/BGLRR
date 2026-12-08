@@ -1,0 +1,67 @@
+.page {
+  color: #2f3a49;
+  background:
+    radial-gradient(ellipse at top, rgb(255 255 255 / 72%), transparent 48%),
+    #eaf0f7;
+}
+
+.callDisc {
+  border: 1px solid #b7c3d1;
+  color: #28724f;
+  background: linear-gradient(145deg, #f8faff, #d5deeb);
+  box-shadow:
+    9px 10px 20px rgba(31, 47, 70, 0.16),
+    -5px -5px 13px rgba(255, 255, 255, 0.9),
+    inset 1px 1px 0 rgba(255, 255, 255, 0.82);
+}
+
+.connected {
+  border-color: #4d9a76;
+  color: #28724f;
+}
+
+.waiting {
+  border-color: #c19a4e;
+  color: #8c6923;
+}
+
+.title {
+  color: #202733;
+}
+
+.lineId {
+  color: #147d78;
+}
+
+.description,
+.muted {
+  color: #657386;
+}
+
+.timer {
+  color: #202733;
+}
+
+.controlButton,
+.disconnect {
+  border: 1px solid #b7c3d1;
+  color: #147d78;
+  background: linear-gradient(145deg, #f9fbff, #d3ddeb);
+  box-shadow:
+    5px 6px 12px rgba(31, 47, 70, 0.16),
+    -3px -3px 9px rgba(255, 255, 255, 0.9),
+    inset 1px 1px 0 rgba(255, 255, 255, 0.78);
+}
+
+.controlButton:active,
+.disconnect:active {
+  box-shadow:
+    inset 4px 4px 8px rgba(31, 47, 70, 0.16),
+    inset -2px -2px 5px rgba(255, 255, 255, 0.8);
+}
+
+.disconnect {
+  border-color: #a42e37;
+  color: white;
+  background: linear-gradient(145deg, #eb8085, #b4232f);
+}

@@ -2,18 +2,11 @@
 
 import { use, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import {
-  useLocalParticipant,
-  useParticipants,
-  useRoomContext,
-} from "@livekit/components-react";
-import { useKrispNoiseFilter } from "@livekit/components-react/krisp";
-import { Track } from "livekit-client";
-import { PhoneOff } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
 import { getActiveEmergencyCall } from "@/app/actions/resident";
 import CallShell from "@/components/call/call-shell";
 import type { LatLng } from "@/app/hooks/useLiveLocation";
+import ResidentStyleCallPanel from "@/components/call/resident-style-call-panel";
 
 import styles from "./page.module.css";
 
@@ -141,7 +134,6 @@ export default function CallPage({ params }: PageProps) {
     return () => clearInterval(timer);
   }, [saveSnapshot]);
 
-  // All hooks are above this line.
   if (ended) return <Fallback>{ended}</Fallback>;
 
   return (
@@ -160,149 +152,8 @@ export default function CallPage({ params }: PageProps) {
         }}
         onMyFix={handleFix}
         status={status}
-        callPanel={<ResidentCallPanel roomId={roomId} />}
+        callPanel={<ResidentStyleCallPanel roomId={roomId} role="resident" />}
       />
     </main>
-  );
-}
-
-function ResidentCallPanel({ roomId }: { roomId: string }) {
-  const room = useRoomContext();
-  const participants = useParticipants();
-  const { localParticipant } = useLocalParticipant();
-
-  const [time, setTime] = useState(0);
-
-  // Krisp noise filter, enabled once the mic track exists.
-  const micTrack = localParticipant?.getTrackPublication(Track.Source.Microphone);
-  const { isNoiseFilterEnabled, setNoiseFilterEnabled, isNoiseFilterPending } = useKrispNoiseFilter();
-
-  useEffect(() => {
-    if (micTrack && !isNoiseFilterEnabled && !isNoiseFilterPending) {
-      setNoiseFilterEnabled(true).catch((err) => {
-        console.warn("Krisp failed to load:", err);
-      });
-    }
-  }, [micTrack, isNoiseFilterEnabled, isNoiseFilterPending, setNoiseFilterEnabled]);
-
-  useEffect(() => {
-    const timer = setInterval(() => setTime((prev) => prev + 1), 1000);
-    return () => clearInterval(timer);
-  }, []);
-
-  const formatTime = (seconds: number) => {
-    const mins = Math.floor(seconds / 60);
-    const secs = seconds % 60;
-    return `${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
-  };
-
-  const operatorIn = participants.some((p) => p.identity.startsWith("Operator-"));
-  const responderIn = participants.some((p) => p.identity.startsWith("Responder-"));
-  const active = operatorIn || responderIn;
-
-  const headline = responderIn
-    ? "Responder Connected"
-    : operatorIn
-    ? "Connected to Operator"
-    : "Emergency Dispatched";
-
-  const description = responderIn
-    ? "A responder has joined. Please stay on the line."
-    : operatorIn
-    ? "An operator is online. Please speak clearly into your device."
-    : "Line open. Waiting for a responder. Do not hang up.";
-
-  const micOn = localParticipant.isMicrophoneEnabled;
-
-  return (
-    <div className="flex min-h-full flex-col items-center px-6 py-10 text-center">
-      <div className="flex flex-1 flex-col items-center justify-center">
-        <div className="relative mb-8 flex items-center justify-center">
-          {active && (
-            <div className="absolute inset-0 bg-emerald-500/10 rounded-full w-40 h-40 animate-ping duration-1000" />
-          )}
-          <div
-            className={`${styles.callDisc} w-36 h-36 rounded-full border flex items-center justify-center transition-colors duration-500 ${
-              active ? styles.connected : styles.waiting
-            }`}
-          >
-            <svg
-              width="64"
-              height="64"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              className={active ? "text-emerald-400" : "text-amber-400 animate-pulse"}
-            >
-              <path d="M3 14c0-4.97 4.03-9 9-9s9 4.03 9 9" strokeLinecap="round" strokeLinejoin="round" />
-              <rect x="2" y="13" width="4" height="6" rx="1" fill="currentColor" />
-              <rect x="18" y="13" width="4" height="6" rx="1" fill="currentColor" />
-            </svg>
-          </div>
-        </div>
-
-        <h1 className={`${styles.title} text-2xl font-bold tracking-tight transition-all duration-300`}>
-          {headline}
-        </h1>
-
-        <p className={`${styles.lineId} text-sm font-mono mt-1 uppercase tracking-widest`}>
-          Line ID: {roomId}
-        </p>
-
-        <p className={`${styles.description} text-sm max-w-xs mt-4 min-h-[40px] leading-relaxed`}>
-          {description}
-        </p>
-
-        <div className={`${styles.timer} mt-6 text-xl font-semibold font-mono tracking-wider`}>
-          {formatTime(time)}
-        </div>
-
-        {/* Krisp status */}
-        <div className="mt-6 flex items-center justify-center gap-1.5 px-3 py-1 rounded-full border text-xs font-medium tracking-wide transition-all">
-          {isNoiseFilterEnabled ? (
-            <>
-              <span className="w-1.5 h-1.5 bg-emerald-400 rounded-full animate-pulse" />
-              <span className="text-emerald-400 font-mono uppercase">Krisp Processing Active</span>
-            </>
-          ) : isNoiseFilterPending ? (
-            <>
-              <span className="w-1.5 h-1.5 bg-amber-400 rounded-full animate-pulse" />
-              <span className="text-amber-400 font-mono uppercase">Initializing Krisp...</span>
-            </>
-          ) : (
-            <>
-              <span className="w-1.5 h-1.5 bg-zinc-600 rounded-full" />
-              <span className="text-zinc-500 font-mono uppercase">Krisp Offline</span>
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* Controls */}
-      <div className="mt-10 flex items-center justify-center gap-10 w-full">
-        <button
-          onClick={() => localParticipant.setMicrophoneEnabled(!micOn)}
-          aria-pressed={!micOn}
-          className={`${styles.controlButton} w-16 h-16 rounded-full flex items-center justify-center border text-xs font-bold transition-all ${
-            micOn
-              ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20"
-              : "bg-zinc-800 border-zinc-700 text-zinc-400"
-          }`}
-        >
-          {micOn ? "Mute" : "Unmute"}
-        </button>
-
-        {/* Disconnecting drops the shell to its Rejoin view. There is no redirect. */}
-        <button
-          onClick={() => room.disconnect()}
-          aria-label="End call"
-          className={`${styles.disconnect} w-16 h-16 rounded-full border text-white flex flex-col items-center justify-center gap-1 text-xs font-bold hover:bg-rose-500 transition-all shadow-lg shadow-rose-950/40 hover:scale-105 active:scale-95`}
-        >
-          <PhoneOff className="h-5 w-5" aria-hidden="true" />
-          <span>End</span>
-        </button>
-      </div>
-    </div>
   );
 }
