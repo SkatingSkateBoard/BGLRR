@@ -141,7 +141,7 @@ export async function createEmergencyRequest(
     };
   }
 }
-
+const ACTIVE_STATUSES = ["pending", "dispatched", "responding"];
 export async function getActiveEmergencyCall() {
   try {
     const supabase = await createClient();
@@ -161,7 +161,7 @@ export async function getActiveEmergencyCall() {
       .from("tbl_emergency_req")
       .select("id, status, category, created_at")
       .eq("resident_id", resident.id)
-      .neq("status", "resolved")
+      .in("status", ACTIVE_STATUSES)
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle();
