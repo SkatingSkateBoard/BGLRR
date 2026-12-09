@@ -27,7 +27,7 @@ import { ConfirmDialog } from "./history-sub/ConfirmDialog";
 import { SortMenu } from "./history-sub/SortMenu";
 
 const RECORD_SELECT =
-  "id, resident_id, emergency_req_id, operator_notes, responder_notes, resolved_by, resolved_at, audio_path, summary, call_transcript, tbl_emergency_req ( status, created_at, updated_at, operator:tbl_operator!operator_id ( first_name, middle_name, surname ) ), responder:tbl_responder!resolved_by ( first_name, middle_name, surname ), resident:tbl_resident!resident_id ( first_name, middle_name, last_name, suffix )";
+  "id, resident_id, emergency_req_id, operator_notes, responder_notes, resolved_by, resolved_at, cancelled_at, audio_path, summary, call_transcript, tbl_emergency_req ( status, created_at, updated_at, operator:tbl_operator!operator_id ( first_name, middle_name, surname ) ), responder:tbl_responder!resolved_by ( first_name, middle_name, surname ), resident:tbl_resident!resident_id ( first_name, middle_name, last_name, suffix )";
 
 const PER_PAGE_DEFAULT = 8;
 const WHEEL_COOLDOWN_MS = 400;

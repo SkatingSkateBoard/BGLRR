@@ -57,7 +57,8 @@ async function getAuthenticatedResident(): Promise<ResidentAuth> {
 /**
  * Fetches only RESOLVED emergency reports belonging to the current resident,
  * ordered newest first.
- */export async function getResidentEmergencyHistoryAction(): Promise<EmergencyHistoryItem[]> {
+ */
+export async function getResidentEmergencyHistoryAction(): Promise<EmergencyHistoryItem[]> {
   const supabase = await createClient();
 
   const { data: { user } } = await supabase.auth.getUser();
@@ -77,9 +78,10 @@ async function getAuthenticatedResident(): Promise<ResidentAuth> {
       category,
       status,
       created_at,
-      updated_at,
+      resident_description,
       tbl_emergency_result (
         resolved_at,
+        cancelled_at,
         summary,
         operator_notes,
         responder_notes
@@ -101,14 +103,14 @@ async function getAuthenticatedResident(): Promise<ResidentAuth> {
     const isCancelled = row.status === "cancelled";
 
     return {
-      id: row.id,
+      id: String(row.id),
       category: row.category,
-      status: row.status,
+      status: isCancelled ? "Cancelled" : "Resolved",
       detail: isCancelled
         ? result?.operator_notes ?? result?.summary ?? "No reason given."
         : result?.summary ?? "No summary available.",
       date: formatManilaDate(
-        (isCancelled ? row.updated_at : result?.resolved_at) ?? row.created_at
+        (isCancelled ? result?.cancelled_at : result?.resolved_at) ?? row.created_at
       ),
     };
   });

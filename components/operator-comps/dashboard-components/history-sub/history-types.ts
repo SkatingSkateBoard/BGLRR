@@ -24,6 +24,7 @@ export type EmergencyResultRow = {
   responder_notes: string | null;
   resolved_by: string | null;
   resolved_at: string | null;
+  cancelled_at: string | null;
   audio_path: string | null;
   summary: string | null;
   call_transcript: TranscriptTurn[] | null;
