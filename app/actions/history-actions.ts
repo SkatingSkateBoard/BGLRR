@@ -105,7 +105,7 @@ async function getAuthenticatedResident(): Promise<ResidentAuth> {
       category: row.category,
       status: row.status,
       detail: isCancelled
-        ? result?.operator_notes ?? result?.summary ?? "No reason recorded."
+        ? result?.operator_notes ?? result?.summary ?? "No reason given."
         : result?.summary ?? "No summary available.",
       date: formatManilaDate(
         (isCancelled ? row.updated_at : result?.resolved_at) ?? row.created_at
