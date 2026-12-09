@@ -26,11 +26,28 @@ type HelpModalState = {
   steps: string[];
 } | null;
 
+const PAGE_SIZE = 10;
+
 const PERMISSION_LABELS: Record<PermissionKey, string> = {
   notifications: "Notifications",
   location: "Location",
   microphone: "Microphone",
 };
+
+const FALLBACK_ANNOUNCEMENTS = [
+  {
+    key: "road-closure",
+    title: "Community Road Closure",
+    description: "A portion of Regalado Avenue will be closed for maintenance from 8:00 AM to 5:00 PM.",
+    date: "Today",
+  },
+  {
+    key: "health-schedule",
+    title: "Barangay Health Schedule",
+    description: "Free blood pressure checkups are available at the community center.",
+    date: "Yesterday",
+  },
+];
 
 const getContext = (): Context => {
   const ua = navigator.userAgent;
@@ -132,7 +149,63 @@ const SettingRow = ({
     </span>
     {badge ?? <span className="text-zinc-400">›</span>}
   </button>
-);export function ResidentPanels({ panel, fullScreen = false }: ResidentPanelsProps) {
+);
+
+function usePagination<T>(items: T[], resetKey: unknown, pageSize = PAGE_SIZE) {
+  const [page, setPage] = useState(1);
+
+  // Return to page 1 when the filter or data source changes.
+  useEffect(() => {
+    setPage(1);
+  }, [resetKey]);
+
+  const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pageItems = items.slice((safePage - 1) * pageSize, safePage * pageSize);
+
+  return { page: safePage, setPage, totalPages, pageItems };
+}
+
+const Pagination = ({
+  page,
+  totalPages,
+  onChange,
+}: {
+  page: number;
+  totalPages: number;
+  onChange: (page: number) => void;
+}) => {
+  if (totalPages <= 1) return null;
+
+  const btn =
+    "rounded-full bg-zinc-100 px-4 py-2 text-xs font-bold text-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed";
+
+  return (
+    <div className="flex items-center justify-between pt-2">
+      <button
+        type="button"
+        className={btn}
+        disabled={page <= 1}
+        onClick={() => onChange(page - 1)}
+      >
+        ← Previous
+      </button>
+      <span className="text-xs font-semibold text-zinc-500">
+        Page {page} of {totalPages}
+      </span>
+      <button
+        type="button"
+        className={btn}
+        disabled={page >= totalPages}
+        onClick={() => onChange(page + 1)}
+      >
+        Next →
+      </button>
+    </div>
+  );
+};
+
+export function ResidentPanels({ panel, fullScreen = false }: ResidentPanelsProps) {
   const [announcements, setAnnouncements] = useState<AnnouncementRow[]>([]);
   const [emergencyHistory, setEmergencyHistory] = useState<EmergencyHistoryItem[]>([]);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
@@ -143,6 +216,25 @@ const SettingRow = ({
   const [locPerm, setLocPerm] = useState<PermState>("prompt");
   const [micPerm, setMicPerm] = useState<PermState>("prompt");
   const [helpModal, setHelpModal] = useState<HelpModalState>(null);
+
+  // Derived data and pagination. These run on every render, before the early return below.
+  const filteredHistory = emergencyHistory.filter((item) => {
+    if (historyFilter === "all") return true;
+    return item.status.toLowerCase() === historyFilter;
+  });
+
+  const announcementItems =
+    announcements.length > 0
+      ? announcements.map((a) => ({
+          key: String(a.id),
+          title: a.title,
+          description: a.description,
+          date: new Date(a.scheduled_at).toLocaleString(),
+        }))
+      : FALLBACK_ANNOUNCEMENTS;
+
+  const historyPager = usePagination(filteredHistory, historyFilter);
+  const announcementPager = usePagination(announcementItems, announcements.length);
 
   const openEnableHelp = (key: PermissionKey, reason: string) => {
     setHelpModal({
@@ -302,6 +394,7 @@ const SettingRow = ({
         : micPerm === "unsupported"
           ? "Not supported in this browser."
           : "Lets you call for help by voice.";
+
   if (panel === "blotter") {
     return <BlotterReportingForm />;
   }
@@ -312,6 +405,13 @@ const SettingRow = ({
       : panel === "history"
         ? "Emergency History"
         : "Announcement Inbox";
+
+  const resolvedCount = emergencyHistory.filter(
+    (i) => i.status.toLowerCase() === "resolved"
+  ).length;
+  const cancelledCount = emergencyHistory.filter(
+    (i) => i.status.toLowerCase() === "cancelled"
+  ).length;
 
   return (
     <main
@@ -420,140 +520,119 @@ const SettingRow = ({
               BGLRR PWA {swVersion ? `• ${swVersion}` : ""}
             </p>
           </div>
-        )}     {panel === "history" && (() => {
-          const filteredHistory = emergencyHistory.filter((item) => {
-            if (historyFilter === "all") return true;
-            return item.status.toLowerCase() === historyFilter;
-          });
+        )}
 
-          const resolvedCount = emergencyHistory.filter(
-            (i) => i.status.toLowerCase() === "resolved"
-          ).length;
-          const cancelledCount = emergencyHistory.filter(
-            (i) => i.status.toLowerCase() === "cancelled"
-          ).length;
-
-          return (
-            <div className="space-y-4">
-              {/* Filter Toggles */}
-              <div className="flex gap-1.5 rounded-xl bg-zinc-100 p-1">
-                {(
-                  [
-                    { key: "all", label: `All (${emergencyHistory.length})` },
-                    { key: "resolved", label: `Resolved (${resolvedCount})` },
-                    { key: "cancelled", label: `Cancelled (${cancelledCount})` },
-                  ] as const
-                ).map((tab) => {
-                  const active = historyFilter === tab.key;
-                  return (
-                    <button
-                      key={tab.key}
-                      type="button"
-                      onClick={() => setHistoryFilter(tab.key)}
-                      className={`flex-1 rounded-lg py-2 text-xs font-bold transition ${
-                        active
-                          ? "bg-white text-zinc-950 shadow-sm"
-                          : "text-zinc-500 hover:text-zinc-800"
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Scrollable List */}
-              <div className="max-h-[calc(100dvh-16rem)] space-y-3 overflow-y-auto overscroll-contain pr-1 pb-16">
-                {isLoadingHistory ? (
-                  [1, 2, 3].map((n) => (
-                    <div
-                      key={n}
-                      className="h-28 animate-pulse rounded-2xl border border-zinc-100 bg-zinc-50 p-4"
-                    />
-                  ))
-                ) : filteredHistory.length === 0 ? (
-                  <div className="rounded-2xl border border-dashed border-zinc-200 px-4 py-10 text-center">
-                    <p className="text-sm font-bold text-zinc-700">
-                      No {historyFilter !== "all" ? historyFilter : ""} reports found
-                    </p>
-                    <p className="mt-1 text-xs text-zinc-500">
-                      Your past emergency requests will appear here once completed or cancelled.
-                    </p>
-                  </div>
-                ) : (
-                  filteredHistory.map((item) => {
-                    const isCancelled = item.status.toLowerCase() === "cancelled";
-
-                    return (
-                      <article
-                        key={item.id}
-                        className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm"
-                      >
-                        <div className="flex items-start justify-between gap-3">
-                          <h2 className="text-base font-extrabold text-zinc-900">
-                            {item.category}
-                          </h2>
-                          <Badge tone={isCancelled ? "bad" : "ok"}>
-                            {isCancelled ? "Cancelled" : "Resolved"}
-                          </Badge>
-                        </div>
-
-                        {isCancelled ? (
-                          <div className="mt-2.5 rounded-xl border border-red-100 bg-red-50/70 px-3 py-2 text-xs text-red-900">
-                            <span className="font-bold">Reason: </span>
-                            {item.detail}
-                          </div>
-                        ) : (
-                          <p className="mt-2 text-sm leading-relaxed text-zinc-600">
-                            {item.detail}
-                          </p>
-                        )}
-
-                        <div className="mt-3 flex items-center justify-between border-t border-zinc-100 pt-2.5 text-xs text-zinc-400">
-                          <span className="font-mono font-medium">{item.id}</span>
-                          <span>{item.date}</span>
-                        </div>
-                      </article>
-                    );
-                  })
-                )}
-              </div>
+        {panel === "history" && (
+          <div className="space-y-4">
+            {/* Filter toggles */}
+            <div className="flex gap-1.5 rounded-xl bg-zinc-100 p-1">
+              {(
+                [
+                  { key: "all", label: `All (${emergencyHistory.length})` },
+                  { key: "resolved", label: `Resolved (${resolvedCount})` },
+                  { key: "cancelled", label: `Cancelled (${cancelledCount})` },
+                ] as const
+              ).map((tab) => {
+                const active = historyFilter === tab.key;
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setHistoryFilter(tab.key)}
+                    className={`flex-1 rounded-lg py-2 text-xs font-bold transition ${
+                      active
+                        ? "bg-white text-zinc-950 shadow-sm"
+                        : "text-zinc-500 hover:text-zinc-800"
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
             </div>
-          );
-        })()}
+
+            {/* List */}
+            <div className="space-y-3">
+              {isLoadingHistory ? (
+                [1, 2, 3].map((n) => (
+                  <div
+                    key={n}
+                    className="h-28 animate-pulse rounded-2xl border border-zinc-100 bg-zinc-50 p-4"
+                  />
+                ))
+              ) : filteredHistory.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-zinc-200 px-4 py-10 text-center">
+                  <p className="text-sm font-bold text-zinc-700">
+                    No {historyFilter !== "all" ? historyFilter : ""} reports found
+                  </p>
+                  <p className="mt-1 text-xs text-zinc-500">
+                    Your past emergency requests will appear here once completed or cancelled.
+                  </p>
+                </div>
+              ) : (
+                historyPager.pageItems.map((item) => {
+                  const isCancelled = item.status.toLowerCase() === "cancelled";
+
+                  return (
+                    <article
+                      key={item.id}
+                      className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <h2 className="text-base font-extrabold text-zinc-900">
+                          {item.category}
+                        </h2>
+                        <Badge tone={isCancelled ? "bad" : "ok"}>
+                          {isCancelled ? "Cancelled" : "Resolved"}
+                        </Badge>
+                      </div>
+
+                      {isCancelled ? (
+                        <div className="mt-2.5 rounded-xl border border-red-100 bg-red-50/70 px-3 py-2 text-xs text-red-900">
+                          <span className="font-bold">Reason: </span>
+                          {item.detail}
+                        </div>
+                      ) : (
+                        <p className="mt-2 text-sm leading-relaxed text-zinc-600">
+                          {item.detail}
+                        </p>
+                      )}
+
+                      <div className="mt-3 flex items-center justify-between border-t border-zinc-100 pt-2.5 text-xs text-zinc-400">
+                        <span className="font-mono font-medium">{item.id}</span>
+                        <span>{item.date}</span>
+                      </div>
+                    </article>
+                  );
+                })
+              )}
+            </div>
+
+            {!isLoadingHistory && (
+              <Pagination
+                page={historyPager.page}
+                totalPages={historyPager.totalPages}
+                onChange={historyPager.setPage}
+              />
+            )}
+          </div>
+        )}
 
         {panel === "announcements" && (
           <div className="space-y-3">
-            {announcements.length === 0 ? (
-              [
-                [
-                  "Community Road Closure",
-                  "A portion of Regalado Avenue will be closed for maintenance from 8:00 AM to 5:00 PM.",
-                  "Today",
-                ],
-                [
-                  "Barangay Health Schedule",
-                  "Free blood pressure checkups are available at the community center.",
-                  "Yesterday",
-                ],
-              ].map(([titleText, detail, date]) => (
-                <article key={titleText} className="rounded-2xl border border-zinc-200 p-4 shadow-sm">
-                  <p className="font-bold text-zinc-900">{titleText}</p>
-                  <p className="mt-2 text-sm leading-relaxed text-zinc-600">{detail}</p>
-                  <p className="mt-3 text-xs text-zinc-400">{date}</p>
-                </article>
-              ))
-            ) : (
-              announcements.map((item) => (
-                <article key={item.id} className="rounded-2xl border border-zinc-200 p-4 shadow-sm">
-                  <p className="font-bold text-zinc-900">{item.title}</p>
-                  <p className="mt-2 text-sm leading-relaxed text-zinc-600">{item.description}</p>
-                  <p className="mt-3 text-xs text-zinc-400">
-                    {new Date(item.scheduled_at).toLocaleString()}
-                  </p>
-                </article>
-              ))
-            )}
+            {announcementPager.pageItems.map((item) => (
+              <article key={item.key} className="rounded-2xl border border-zinc-200 p-4 shadow-sm">
+                <p className="font-bold text-zinc-900">{item.title}</p>
+                <p className="mt-2 text-sm leading-relaxed text-zinc-600">{item.description}</p>
+                <p className="mt-3 text-xs text-zinc-400">{item.date}</p>
+              </article>
+            ))}
+
+            <Pagination
+              page={announcementPager.page}
+              totalPages={announcementPager.totalPages}
+              onChange={announcementPager.setPage}
+            />
           </div>
         )}
       </section>
