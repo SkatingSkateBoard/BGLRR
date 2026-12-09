@@ -15,24 +15,34 @@ type Fix = { lat: number; lng: number };
 type Handler = (payload: any) => void;
 
 /**
- * Operator side of the live map. Shares the same tracking channel as the
- * resident and responder screens (tracking:<roomKey>).
+ * Operator side of the live map. Shares tracking:<roomKey> with the resident and responder.
  *
- * - Receives resident_location and responder_location broadcasts.
- * - Announces itself with a 'hello', so both sides reply with their latest fix.
- * - Tracks its own GPS locally for the "YOU" pin. It does not broadcast it.
+ * - enabled: when false, nothing is joined and all positions are cleared.
+ * - announceInCall: true on the call page (marks the operator as in call).
+ *   false on the Emergencies screen (view only, never marks the operator in call).
+ * - Always sends 'hello', so residents and responders reply with their latest fix.
  */
 export function useOperatorLocations(
   supabase: SupabaseClient,
   roomKey: string,
-  inCall: boolean
+  enabled: boolean,
+  { announceInCall = true }: { announceInCall?: boolean } = {}
 ) {
   const [mine, setMine] = useState<LatLng | null>(null);
   const [resident, setResident] = useState<LatLng | null>(null);
   const [responder, setResponder] = useState<LatLng | null>(null);
 
   useEffect(() => {
-    if (!inCall) return;
+    if (!enabled) {
+      setMine(null);
+      setResident(null);
+      setResponder(null);
+      return;
+    }
+
+    // Clear positions from a previous room before the new one reports in.
+    setResident(null);
+    setResponder(null);
 
     const topic = `tracking:${roomKey}`;
     const instanceId = `operator-${Math.random().toString(36).slice(2, 8)}`;
@@ -40,9 +50,8 @@ export function useOperatorLocations(
 
     const entry = acquireChannel(supabase, topic, instanceId);
 
-    // Presence only: marks the operator as in the call for the other screens.
     const push = () => {
-      if (closed || !entry.ready) return;
+      if (closed || !entry.ready || !announceInCall) return;
       entry.channel.track({ role: 'operator', inCall: true });
     };
 
@@ -65,7 +74,6 @@ export function useOperatorLocations(
     addHandler(entry, 'resident_location', onResident);
     addHandler(entry, 'responder_location', onResponder);
 
-    // Runs on first connect and again after every reconnect.
     const onReady = () => announce();
     entry.readyListeners.add(onReady);
     if (entry.ready) announce();
@@ -87,14 +95,16 @@ export function useOperatorLocations(
       removeHandler(entry, 'resident_location', onResident);
       removeHandler(entry, 'responder_location', onResponder);
       if (watchId !== null) navigator.geolocation.clearWatch(watchId);
-      try {
-        entry.channel.untrack();
-      } catch {
-        // Ignore.
+      if (announceInCall) {
+        try {
+          entry.channel.untrack();
+        } catch {
+          // Ignore.
+        }
       }
       releaseChannel(supabase, entry, instanceId);
     };
-  }, [supabase, roomKey, inCall]);
+  }, [supabase, roomKey, enabled, announceInCall]);
 
   return { mine, resident, responder };
 }

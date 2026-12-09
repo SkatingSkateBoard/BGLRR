@@ -12,6 +12,7 @@ export type OperatorCallSummary = {
   residentDescription: string | null;
   isPinned: boolean;
   reporter: Point | null; // resident GPS at report time
+  currentLocation: Point | null; // resident GPS at last update
   pinned: Point | null; // set only when isPinned is true
   claimed: boolean;
   responder: { name: string; branch: string | null } | null;
@@ -59,7 +60,7 @@ export async function getOperatorCallSummary(requestId: number): Promise<Result>
     const { data: req, error: reqError } = await admin
       .from("tbl_emergency_req")
       .select(
-        "id, category, status, created_at, resident_description, resident_id, responder_id, isPinned, initial_latitude, initial_longitude, pinned_latitude, pinned_longitude"
+        "id, category, status, created_at, resident_description, resident_id, responder_id, isPinned, initial_latitude, initial_longitude, pinned_latitude, pinned_longitude, current_latitude, current_longitude"
       )
       .eq("id", requestId)
       .single();
@@ -120,6 +121,14 @@ export async function getOperatorCallSummary(requestId: number): Promise<Result>
       req.isPinned && req.pinned_latitude != null && req.pinned_longitude != null
         ? { lat: Number(req.pinned_latitude), lng: Number(req.pinned_longitude) }
         : null;
+    const currentLocation =
+    req.current_latitude != null &&
+    req.current_longitude != null &&
+    Number(req.current_latitude) !== 0 &&
+    Number(req.current_longitude) !== 0
+      ? { lat: Number(req.current_latitude), lng: Number(req.current_longitude) }
+      : null;
+
 
     const caller = resident
       ? {
@@ -145,6 +154,7 @@ export async function getOperatorCallSummary(requestId: number): Promise<Result>
         residentDescription: req.resident_description,
         isPinned: !!req.isPinned,
         reporter,
+        currentLocation,
         pinned: pinnedPoint,
         claimed: req.responder_id != null,
         responder: responder

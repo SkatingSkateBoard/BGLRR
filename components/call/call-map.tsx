@@ -147,6 +147,7 @@ export default function CallMap({
   operator,
   route,
   routeKey,
+  className = 'h-72 w-full',
 }: {
   incident?: LatLng | null;
   resident: LatLng | null;
@@ -154,6 +155,7 @@ export default function CallMap({
   operator?: LatLng | null;
   route?: [number, number][] | null;
   routeKey?: unknown;
+  className?: string;
 }) {
   const pins = useMemo<Pin[]>(() => {
     const list: Pin[] = [];
@@ -168,7 +170,7 @@ export default function CallMap({
   const start: [number, number] = points[0] ?? [0, 0];
 
   return (
-    <div className="relative h-72 w-full overflow-hidden rounded-2xl">
+    <div className={`relative overflow-hidden rounded-2xl ${className}`}>
       <MapContainer center={start} zoom={points.length ? 16 : 2} style={{ height: '100%', width: '100%' }}>
         <TileLayer
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
