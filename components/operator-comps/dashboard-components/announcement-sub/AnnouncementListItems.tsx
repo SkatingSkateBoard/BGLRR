@@ -26,22 +26,59 @@ export function AnnouncementListItems({
   onDelete: (id: number) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const lastTurn = useRef(0);
 
   // Reports how many rows fit in the visible area. The parent uses this as the page size.
   useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    const ROW_HEIGHT = 56; // approximate row height in px, adjust to match the design
-    const observer = new ResizeObserver(() => {
-      onFitChange(Math.max(1, Math.floor(el.clientHeight / ROW_HEIGHT)));
-    });
+    if (listRef.current) listRef.current.scrollTop = 0;
+  }, [page]);
+
+  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (isEditing) return;
+
+    const el = e.currentTarget;
+    const atTop = el.scrollTop <= 0;
+    const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
+
+    const now = Date.now();
+    if (now - lastTurn.current < 400) return;
+
+    if (e.deltaY > 0 && atBottom) {
+      lastTurn.current = now;
+      onTurnPage(1);
+    } else if (e.deltaY < 0 && atTop) {
+      lastTurn.current = now;
+      onTurnPage(-1);
+    }
+  };
+
+  const hasRows = items.length > 0;
+
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el || !hasRows) return;
+
+    const measure = () => {
+      const rowHeight = (el.children[0] as HTMLElement).offsetHeight;
+      const divider = 1;
+      const fit = Math.max(
+        1,
+        Math.floor(el.clientHeight / (rowHeight + divider)),
+      );
+      onFitChange(fit);
+    };
+
+    measure();
+    const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [onFitChange]);
+  }, [hasRows]);
 
   return (
     <div
-      ref={containerRef}
+      ref={listRef}
+      onWheel={handleWheel}
       className={`flex flex-col w-[calc(100%+47px)] -ml-[30px] pl-[27px] pr-5 divide-y divide-gray-200 overflow-y-scroll overflow-x-hidden min-h-0 flex-1`}
     >
       {items.map((item) => (
