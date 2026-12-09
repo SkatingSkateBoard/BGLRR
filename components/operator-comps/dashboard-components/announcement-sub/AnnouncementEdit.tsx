@@ -3,7 +3,7 @@ import { DynamicIcon } from "lucide-react/dynamic";
 import { ReleaseScheduleFields, type ReleaseMode } from "./AnnouncementCreate";
 
 const rowScreenClass = `
-    grid grid-cols-[1fr] items-start w-full h-full gap-8
+    grid grid-cols-[1.5fr_1fr] items-start w-full h-full gap-8
   `;
 
 const textBoxClass = `
@@ -75,23 +75,25 @@ export function AnnouncementEditDetails({
             placeholder="Write the full details residents will receive..."
           />
         </div>
-
-        <div className="flex flex-col gap-2 text-amber-800 font-semibold">
+      </div>
+      <div className="flex flex-col gap-4 text-amber-800 font-semibold">
+        <div className="flex flex-row items-center text-amber-600 font-bold gap-3">
+          <DynamicIcon name="clock-fading" strokeWidth={2.3} />
           <p>Release Schedule</p>
-          {isLocked ? (
-            <p className="font-normal text-gray-500">
-              Sent on {lockedSentLabel}. The release schedule can't be changed.
-            </p>
-          ) : (
-            <ReleaseScheduleFields
-              releaseMode={releaseMode}
-              onReleaseModeChange={onReleaseModeChange}
-              scheduledDateTime={scheduledDateTime}
-              onScheduledDateTimeChange={onScheduledDateTimeChange}
-            />
-          )}
         </div>
-
+        {isLocked ? (
+          <p className="font-normal text-amber-800">
+            Sent on {lockedSentLabel}. The release schedule can't be changed.
+          </p>
+        ) : (
+          <ReleaseScheduleFields
+            variant="edit"
+            releaseMode={releaseMode}
+            onReleaseModeChange={onReleaseModeChange}
+            scheduledDateTime={scheduledDateTime}
+            onScheduledDateTimeChange={onScheduledDateTimeChange}
+          />
+        )}
         <div className="flex flex-row gap-4">
           <button
             type="button"

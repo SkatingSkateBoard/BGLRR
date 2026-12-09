@@ -65,23 +65,49 @@ const confirmSubmitButtonClass = `
     hover:bg-indigo-900 cursor-pointer
   `;
 
+const releaseThemes = {
+  create: {
+    selection:
+      "bg-white-300 text-gray-700 border border-gray-300 hover:bg-gray-100",
+    selectionActive:
+      "bg-indigo-800! text-white! border-indigo-800 hover:bg-indigo-900!",
+    calendarBar: "border border-gray-300 text-indigo-900",
+    calendarIcon: "text-indigo-800",
+    timeInput: "border border-gray-300 text-indigo-900",
+  },
+  edit: {
+    selection:
+      "bg-white text-gray-700 border border-orange-200 hover:bg-orange-100",
+    selectionActive:
+      "bg-amber-600! text-white! border-amber-600 hover:bg-amber-700!",
+    calendarBar: "border border-orange-200 text-amber-800",
+    calendarIcon: "text-amber-600",
+    timeInput: "border border-orange-200 text-amber-800",
+  },
+};
+
 // Shared by the create and edit panels. Controlled: the parent owns the values.
 export function ReleaseScheduleFields({
   releaseMode,
   onReleaseModeChange,
   scheduledDateTime,
   onScheduledDateTimeChange,
+  variant = "create",
 }: {
   releaseMode: ReleaseMode;
   onReleaseModeChange: (mode: ReleaseMode) => void;
-  scheduledDateTime: string; // "YYYY-MM-DDTHH:mm" in local clock time
+  scheduledDateTime: string;
   onScheduledDateTimeChange: (value: string) => void;
+  variant?: "create" | "edit";
 }) {
+  const theme = releaseThemes[variant];
   const dateInputRef = useRef<HTMLInputElement>(null);
 
   const datePart = scheduledDateTime.slice(0, 10);
   const timePart = scheduledDateTime.slice(11, 16);
-  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Manila" });
+  const today = new Date().toLocaleDateString("en-CA", {
+    timeZone: "Asia/Manila",
+  });
 
   const formattedDate = datePart
     ? new Date(`${datePart}T00:00:00`).toLocaleDateString("en-US", {
@@ -109,7 +135,9 @@ export function ReleaseScheduleFields({
             type="button"
             aria-pressed={releaseMode === mode}
             onClick={() => onReleaseModeChange(mode)}
-            className={`${selectionButtonClass} ${releaseMode === mode ? selectionButtonActiveClass : ""}`}
+            className={`w-full rounded-xl py-2 cursor-pointer transition-colors ${
+              releaseMode === mode ? theme.selectionActive : theme.selection
+            }`}
           >
             {mode === "immediate" ? "Instant" : "Scheduled"}
           </button>
@@ -123,10 +151,16 @@ export function ReleaseScheduleFields({
               type="button"
               onClick={() => dateInputRef.current?.showPicker()}
               aria-label="Select a date."
-              className={calendarBarClass}
+              className={`flex flex-row w-full rounded-xl py-2 justify-between px-4 ${theme.calendarBar}`}
             >
-              <span className={datePart ? "font-medium" : "text-gray-400"}>{formattedDate}</span>
-              <DynamicIcon name="calendar" className="text-indigo-900" strokeWidth={2.0} />
+              <span className={datePart ? "font-medium" : "text-gray-400"}>
+                {formattedDate}
+              </span>
+              <DynamicIcon
+                name="calendar"
+                className={theme.calendarIcon}
+                strokeWidth={2.0}
+              />
             </button>
             <input
               ref={dateInputRef}
@@ -143,7 +177,7 @@ export function ReleaseScheduleFields({
             value={timePart}
             disabled={!datePart}
             onChange={(e) => setTime(e.target.value)}
-            className="rounded-xl border border-gray-300 px-3 py-2 text-indigo-900 disabled:opacity-50"
+            className={`rounded-xl px-3 py-2 disabled:opacity-50 ${theme.timeInput}`}
           />
         </div>
       )}
@@ -236,10 +270,17 @@ export function AnnouncementCreateDetails({
 
           {isConfirming && (
             <>
-              <div className="fixed inset-0 z-100" onClick={() => setIsConfirming(false)} />
+              <div
+                className="fixed inset-0 z-100"
+                onClick={() => setIsConfirming(false)}
+              />
               <div className={confirmationFloatingWindowClass}>
                 <p className={confirmTextClass}>
-                  <DynamicIcon name="circle-question-mark" className="p-0.5" strokeWidth={2.6} />
+                  <DynamicIcon
+                    name="circle-question-mark"
+                    className="p-0.5"
+                    strokeWidth={2.6}
+                  />
                   Push announcement?
                 </p>
                 <div className={confirmButtonsRowClass}>
@@ -269,15 +310,23 @@ export function AnnouncementCreateDetails({
 
         {releaseMode === "immediate" ? (
           <div className="flex flex-row items-top text-gray-500 gap-2">
-            <DynamicIcon name="info" className="shrink-0 p-1" strokeWidth={2.3} />
+            <DynamicIcon
+              name="info"
+              className="shrink-0 p-1"
+              strokeWidth={2.3}
+            />
             <p>
               Your announcement will be published to residents{" "}
-              <span className="font-bold">immediately upon submission.</span>
+              <span className="font-bold">immediately upon push.</span>
             </p>
           </div>
         ) : (
           <div className="flex flex-row items-top text-gray-500 gap-3">
-            <DynamicIcon name="info" className="shrink-0 p-1" strokeWidth={2.3} />
+            <DynamicIcon
+              name="info"
+              className="shrink-0 p-1"
+              strokeWidth={2.3}
+            />
             <p>
               Your announcement will be published to residents on{" "}
               <span className="font-bold">{releaseLabel}</span>.
