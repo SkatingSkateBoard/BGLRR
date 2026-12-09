@@ -12,12 +12,29 @@ import { getBlockedDatesAction } from "@/app/actions/blotter-dates-actions";
 const TZ = "Asia/Manila";
 
 type Screen = "requests" | "new";
+type DisplayStatus = MyBlotterRow["blotter_status"] | "expired";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
 /** Today's date in Manila, as YYYY-MM-DD. */
 function manilaToday(): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date());
+}
+
+/**
+ * Pending or scheduled requests whose day has passed show as expired,
+ * even before the database status job runs.
+ */
+function effectiveStatus(row: MyBlotterRow, today: string): DisplayStatus {
+  const s = row.blotter_status;
+  if (
+    (s === "pending" || s === "scheduled") &&
+    row.appointment_date !== null &&
+    row.appointment_date < today
+  ) {
+    return "expired";
+  }
+  return s;
 }
 
 /** Year and month (1-12) of a YYYY-MM-DD key. */
@@ -123,41 +140,48 @@ const FIELD =
   "shadow-[inset_0_2px_4px_rgba(0,0,0,0.08)] placeholder:font-medium placeholder:text-slate-400 " +
   "focus:border-amber-500 focus:outline-none focus:ring-4 focus:ring-amber-300/50";
 
-const STATUS_STYLE: Record<MyBlotterRow["blotter_status"], string> = {
+const STATUS_STYLE: Record<DisplayStatus, string> = {
   pending: "border-amber-200 bg-amber-50 text-amber-700",
   scheduled: "border-blue-200 bg-blue-50 text-blue-700",
   rejected: "border-red-200 bg-red-50 text-red-700",
   completed: "border-emerald-200 bg-emerald-50 text-emerald-700",
+  expired: "border-slate-300 bg-slate-100 text-slate-600",
 };
 
-const STATUS_LABEL: Record<MyBlotterRow["blotter_status"], string> = {
+const STATUS_LABEL: Record<DisplayStatus, string> = {
   pending: "Waiting for time",
   scheduled: "Scheduled",
   rejected: "Not approved",
   completed: "Completed",
+  expired: "Expired",
 };
 
-const DOT_STYLE: Record<MyBlotterRow["blotter_status"], string> = {
+const DOT_STYLE: Record<DisplayStatus, string> = {
   pending: "bg-amber-500",
   scheduled: "bg-blue-500",
   rejected: "bg-red-400",
   completed: "bg-emerald-500",
+  expired: "bg-slate-400",
 };
 
-function requestDetail(row: MyBlotterRow): string {
-  if (row.blotter_status === "pending") {
+function requestDetail(row: MyBlotterRow, status: DisplayStatus): string {
+  if (status === "pending") {
     return `Requested for ${formatDay(row.appointment_date)}. The barangay will confirm your time.`;
   }
-  if (row.blotter_status === "rejected") {
+  if (status === "expired") {
+    const date = formatDay(row.appointment_date);
+    return row.blotter_status === "pending"
+      ? `Requested for ${date}. This date has passed without a confirmed time.`
+      : `${date}${row.appointment_time ? ` at ${formatTime(row.appointment_time)}` : ""}. This visit has passed.`;
+  }
+  if (status === "rejected") {
     return row.rejection_reason
       ? `Reason: ${row.rejection_reason}`
       : "Your request was not approved.";
   }
   const date = formatDay(row.appointment_date);
   if (!row.appointment_time) {
-    return row.blotter_status === "scheduled"
-      ? `${date}. Time not set yet.`
-      : date;
+    return status === "scheduled" ? `${date}. Time not set yet.` : date;
   }
   return `${date} at ${formatTime(row.appointment_time)}`;
 }
@@ -446,14 +470,17 @@ export default function BlotterReportingForm() {
                           <span>{day}</span>
                           {dots.length > 0 && (
                             <span className="flex gap-0.5">
-                              {dots.map((row) => (
-                                <span
-                                  key={row.id}
-                                  className={`h-1.5 w-1.5 rounded-full ${
-                                    isSelected ? "bg-white" : DOT_STYLE[row.blotter_status]
-                                  }`}
-                                />
-                              ))}
+                              {dots.map((row) => {
+                                const dotStatus = effectiveStatus(row, today);
+                                return (
+                                  <span
+                                    key={row.id}
+                                    className={`h-1.5 w-1.5 rounded-full ${
+                                      isSelected ? "bg-white" : DOT_STYLE[dotStatus]
+                                    }`}
+                                  />
+                                );
+                              })}
                             </span>
                           )}
                         </button>
@@ -474,6 +501,9 @@ export default function BlotterReportingForm() {
                     </span>
                     <span className="flex items-center gap-1.5">
                       <span className="h-2 w-2 rounded-full bg-red-400" /> Not approved
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <span className="h-2 w-2 rounded-full bg-slate-400" /> Expired
                     </span>
                   </div>
                 </div>
@@ -514,30 +544,35 @@ export default function BlotterReportingForm() {
                   </div>
                 ) : (
                   <ul className="space-y-3">
-                    {visibleRequests.map((row) => (
-                      <li
-                        key={row.id}
-                        className="rounded-2xl border border-amber-200 bg-white p-4 shadow-[inset_0_2px_4px_rgba(0,0,0,0.04)]"
-                      >
-                        <div className="flex items-start justify-between gap-3">
-                          <p className="font-extrabold text-slate-900">{row.blotter_type}</p>
-                          <span
-                            className={`shrink-0 rounded-full border px-2.5 py-1 text-xs font-bold ${STATUS_STYLE[row.blotter_status]}`}
-                          >
-                            {STATUS_LABEL[row.blotter_status]}
-                          </span>
-                        </div>
-                        <p className="mt-2 text-sm font-bold text-slate-700">{requestDetail(row)}</p>
-                        {row.blotter_status === "scheduled" && (
-                        <p className="mt-3 rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm font-semibold text-slate-800">
-                          Please arrive by {formatTime(row.appointment_time)} for your scheduled visit.
-                        </p>
-)}
-                        <p className="mt-1 text-[11px] font-medium text-slate-500">
-                          Reference #{row.id} • Filed {formatFiled(row.created_at)}
-                        </p>
-                      </li>
-                    ))}
+                    {visibleRequests.map((row) => {
+                      const status = effectiveStatus(row, today);
+                      return (
+                        <li
+                          key={row.id}
+                          className="rounded-2xl border border-amber-200 bg-white p-4 shadow-[inset_0_2px_4px_rgba(0,0,0,0.04)]"
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <p className="font-extrabold text-slate-900">{row.blotter_type}</p>
+                            <span
+                              className={`shrink-0 rounded-full border px-2.5 py-1 text-xs font-bold ${STATUS_STYLE[status]}`}
+                            >
+                              {STATUS_LABEL[status]}
+                            </span>
+                          </div>
+                          <p className="mt-2 text-sm font-bold text-slate-700">
+                            {requestDetail(row, status)}
+                          </p>
+                          {status === "scheduled" && row.appointment_time && (
+                            <p className="mt-3 rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm font-semibold text-slate-800">
+                              Please arrive by {formatTime(row.appointment_time)} for your scheduled visit.
+                            </p>
+                          )}
+                          <p className="mt-1 text-[11px] font-medium text-slate-500">
+                            Reference #{row.id} • Filed {formatFiled(row.created_at)}
+                          </p>
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
               </>

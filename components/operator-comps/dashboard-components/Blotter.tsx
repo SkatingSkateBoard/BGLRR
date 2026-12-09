@@ -8,15 +8,18 @@ import {
   Clock,
   Calendar,
   CalendarDays,
+  CalendarX,
   List,
   FileText,
   AlertCircle,
+  Trash2,
 } from "lucide-react";
 import {
   getBlottersAction,
   scheduleBlotterAction,
   rejectBlotterAction,
   completeBlotterAction,
+  deleteBlotterAction,
 } from "@/app/actions/blotter-actions";
 import type { BlotterRow, BlotterStatus } from "@/app/actions/blotter-actions";
 import { SLOT_TIMES } from "@/app/actions/blotter-constants";
@@ -59,6 +62,13 @@ const statusStyles: Record<
     icon: <CheckCircle2 size={12} />,
     label: "Completed",
   },
+  expired: {
+    bg: "bg-gray-100",
+    text: "text-gray-600",
+    border: "border-gray-300",
+    icon: <CalendarX size={12} />,
+    label: "Expired",
+  },
 };
 
 const TABS: { id: ActiveTab; label: string; icon: React.ReactNode }[] = [
@@ -67,6 +77,7 @@ const TABS: { id: ActiveTab; label: string; icon: React.ReactNode }[] = [
   { id: "scheduled", label: "Scheduled", icon: <CalendarClock size={14} /> },
   { id: "rejected", label: "Rejected", icon: <XCircle size={14} /> },
   { id: "completed", label: "Completed", icon: <CheckCircle2 size={14} /> },
+  { id: "expired", label: "Expired", icon: <CalendarX size={14} /> },
 ];
 
 /** Today's date and current minute of day, both in Manila time. */
@@ -86,6 +97,22 @@ function manilaNow() {
     date: `${get("year")}-${get("month")}-${get("day")}`,
     minutes: Number(get("hour")) * 60 + Number(get("minute")),
   };
+}
+
+/**
+ * Pending or scheduled blotters whose day has passed show as expired,
+ * even before the database status job runs.
+ */
+function effectiveStatus(blotter: BlotterRow, today: string): BlotterStatus {
+  const s = blotter.blotter_status;
+  if (
+    (s === "pending" || s === "scheduled") &&
+    blotter.appointment_date !== null &&
+    blotter.appointment_date < today
+  ) {
+    return "expired";
+  }
+  return s;
 }
 
 /** "2026-12-01" -> "Dec 01, 2026". UTC is used because plain dates have no timezone. */
@@ -156,6 +183,11 @@ export function BlotterScreen() {
   // Completion state
   const [completingId, setCompletingId] = React.useState<number | null>(null);
 
+  // Deletion state
+  const [deletingId, setDeletingId] = React.useState<number | null>(null);
+
+  const today = manilaNow().date;
+
   React.useEffect(() => {
     let cancelled = false;
     getBlottersAction()
@@ -173,15 +205,15 @@ export function BlotterScreen() {
   const filteredBlotters = React.useMemo(
     () =>
       blotters.filter((blotter) =>
-        activeTab === "all" ? true : blotter.blotter_status === activeTab
+        activeTab === "all" ? true : effectiveStatus(blotter, today) === activeTab
       ),
-    [blotters, activeTab]
+    [blotters, activeTab, today]
   );
 
   const getTabCount = (tabId: ActiveTab) =>
     tabId === "all"
       ? blotters.length
-      : blotters.filter((b) => b.blotter_status === tabId).length;
+      : blotters.filter((b) => effectiveStatus(b, today) === tabId).length;
 
   /** Merges server data into the existing row so the joined `resident` is kept. */
   const mergeUpdatedRow = (updated: BlotterRow) =>
@@ -228,7 +260,7 @@ export function BlotterScreen() {
     setRejectingId(null);
     setSchedulingId(blotter.id);
     // The date is never edited here. It comes from the stored report.
-    setScheduleDate(blotter.appointment_date ?? manilaNow().date);
+    setScheduleDate(blotter.appointment_date ?? today);
     setScheduleTime(blotter.appointment_time ?? "");
   };
 
@@ -300,7 +332,7 @@ export function BlotterScreen() {
     }
   };
 
-  // ---- Completion (scheduled only) ----
+  // ---- Completion (scheduled only, including past-due ones the operator attended) ----
 
   const handleComplete = async (id: number) => {
     if (!confirm("Mark this blotter as completed?")) return;
@@ -320,9 +352,31 @@ export function BlotterScreen() {
     }
   };
 
+  // ---- Deletion (expired only, re-checked on the server) ----
+
+  const handleDelete = async (id: number) => {
+    if (!confirm("Delete this expired blotter? This can't be undone.")) return;
+
+    setDeletingId(id);
+    try {
+      const res = await deleteBlotterAction(id);
+      if (!res.success) {
+        alert(`Could not delete blotter: ${res.error}`);
+        return;
+      }
+      setBlotters((prev) => prev.filter((item) => item.id !== id));
+    } catch (err: unknown) {
+      reportError("Could not delete blotter", err);
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
   /** What the Appointment column shows for each status. */
   const renderAppointmentCell = (blotter: BlotterRow) => {
-    if (blotter.blotter_status === "pending") {
+    const status = effectiveStatus(blotter, today);
+
+    if (status === "pending" || (status === "expired" && !blotter.appointment_time)) {
       return (
         <div>
           <div className="text-gray-400 italic">Not scheduled</div>
@@ -332,7 +386,7 @@ export function BlotterScreen() {
         </div>
       );
     }
-    if (blotter.blotter_status === "rejected") {
+    if (status === "rejected") {
       return <span className="text-gray-300">—</span>;
     }
     return (
@@ -442,11 +496,12 @@ export function BlotterScreen() {
               </div>
             ) : (
               filteredBlotters.map((blotter) => {
-                const status = blotter.blotter_status;
+                const status = effectiveStatus(blotter, today);
                 const style = statusStyles[status];
                 const isSchedulingThis = schedulingId === blotter.id;
                 const isRejectingThis = rejectingId === blotter.id;
                 const isCompletingThis = completingId === blotter.id;
+                const isDeletingThis = deletingId === blotter.id;
                 const canSchedule = status === "pending" || status === "scheduled";
 
                 return (
@@ -516,7 +571,7 @@ export function BlotterScreen() {
                             <XCircle size={14} />
                           </button>
                         )}
-                        {status === "scheduled" && (
+                        {blotter.blotter_status === "scheduled" && (
                           <button
                             type="button"
                             onClick={() => handleComplete(blotter.id)}
@@ -525,6 +580,17 @@ export function BlotterScreen() {
                             className="p-2 rounded-lg border border-emerald-200 text-emerald-600 hover:bg-emerald-50 cursor-pointer disabled:opacity-50"
                           >
                             <CheckCircle2 size={14} />
+                          </button>
+                        )}
+                        {status === "expired" && (
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(blotter.id)}
+                            disabled={isDeletingThis}
+                            title="Delete expired blotter"
+                            className="p-2 rounded-lg border border-red-200 text-red-500 hover:bg-red-50 cursor-pointer disabled:opacity-50"
+                          >
+                            <Trash2 size={14} />
                           </button>
                         )}
                         {status === "completed" && (

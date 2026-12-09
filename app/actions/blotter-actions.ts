@@ -1,9 +1,10 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { createClient } from "@/utils/supabase/server";
 import { SLOT_TIMES, DATE_RE } from "@/app/actions/blotter-constants";
 
-export type BlotterStatus = "pending" | "scheduled" | "rejected" | "completed";
+export type BlotterStatus = "pending" | "scheduled" | "rejected" | "completed" | "expired";
 
 export interface BlotterResident {
   first_name: string;
@@ -108,7 +109,7 @@ async function getAuthenticatedOperator(): Promise<OperatorAuth> {
   return { ok: true, supabase, operatorId: operatorData.id as number };
 }
 
-/** Pending, scheduled, rejected, and completed blotters, newest first. */
+/** Pending, scheduled, rejected, completed, and expired blotters, newest first. */
 export async function getBlottersAction(): Promise<BlotterRow[]> {
   const supabase = await createClient();
 
@@ -314,4 +315,41 @@ export async function getBlotterCalendarAction({
   }
 
   return { success: true, data: normalizeRows(data) };
+}
+
+/** Deletes an expired blotter. Only operators can call this, and the date is re-checked on the server. */
+export async function deleteBlotterAction(id: number): Promise<ActionResult<{ id: number }>> {
+  const auth = await getAuthenticatedOperator();
+  if (!auth.ok) return { success: false, error: auth.error };
+
+  const { supabase } = auth;
+
+  const { data: row, error: readError } = await supabase
+    .from("tbl_appointment_blotter")
+    .select("id, blotter_status, appointment_date")
+    .eq("id", id)
+    .single();
+
+  if (readError || !row) return { success: false, error: "Blotter not found." };
+
+  const today = manilaNow().date;
+  const isExpired =
+    row.blotter_status === "expired" ||
+    ((row.blotter_status === "pending" || row.blotter_status === "scheduled") &&
+      row.appointment_date !== null &&
+      row.appointment_date < today);
+
+  if (!isExpired) {
+    return { success: false, error: "Only expired blotters can be deleted." };
+  }
+
+  const { error } = await supabase
+    .from("tbl_appointment_blotter")
+    .delete()
+    .eq("id", id);
+
+  if (error) return { success: false, error: error.message };
+
+  revalidatePath("/");
+  return { success: true, data: { id } };
 }
