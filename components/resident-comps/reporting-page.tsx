@@ -2,10 +2,24 @@
 
 import React, { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
+import dynamic from "next/dynamic";
 import { createEmergencyRequest, attachEmergencyPhoto } from "@/app/actions/resident";
 import { logout } from "@/app/actions/auth";
 import { createClient } from "@/utils/supabase/client";
+import type { LatLng, FlyTarget } from "./report-map";
+import { searchPlaces, type GeoResult } from "@/lib/geocode";
 
+const ReportMap = dynamic(() => import("./report-map"), {
+  ssr: false,
+  loading: () => (
+    <div className="flex h-56 w-full items-center justify-center rounded-2xl bg-zinc-100 text-xs text-zinc-500">
+      Naglo-load ng mapa…
+    </div>
+  ),
+});
+
+// Fallback map center if GPS isn't available. Approximate center of Greater Lagro, Quezon City.
+const DEFAULT_CENTER: LatLng = { lat: 14.727, lng: 121.055 };
 
 export interface EmergencyCategory {
   id: string;
@@ -175,23 +189,68 @@ export default function ReportingDashboard() {
   // Actual File
   const [file, setFile] = useState<File | null>(null);
 
+  // Emergency location pin (the value we submit)
+  const [pin, setPin] = useState<LatLng | null>(null);
+  const [mapTarget, setMapTarget] = useState<FlyTarget | null>(null);
+  const [locating, setLocating] = useState(false);
+  const [locateError, setLocateError] = useState<string | null>(null);
+
+  // Place search
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<GeoResult[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+
   const getPosition = (options?: PositionOptions): Promise<GeolocationPosition> => {
     return new Promise((resolve, reject) => {
       navigator.geolocation.getCurrentPosition(resolve, reject, options);
     });
   };
 
-  const fetchCoordinates = async (): Promise<{ latitude: number; longitude: number }> => {
-    const position = await getPosition({
-      enableHighAccuracy: true,
-      timeout: 10000,
-      maximumAge: 0,
-    });
+  const locateMe = async () => {
+    setLocating(true);
+    setLocateError(null);
+    try {
+      const pos = await getPosition({ enableHighAccuracy: true, timeout: 10000, maximumAge: 0 });
+      const next = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+      setPin(next);
+      setMapTarget({ ...next, key: Date.now() });
+    } catch {
+      setLocateError("Hindi makuha ang GPS. I-search ang lugar o i-tap ang mapa para ilagay ang pin.");
+    } finally {
+      setLocating(false);
+    }
+  };
 
-    return {
-      latitude: position.coords.latitude,
-      longitude: position.coords.longitude,
-    };
+  // Default the pin to the reporter's GPS when the sheet opens.
+  useEffect(() => {
+    if (isPopupOpen && !pin) locateMe();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isPopupOpen]);
+
+  const handleSearch = async () => {
+    const q = searchQuery.trim();
+    if (!q || searching) return;
+    setSearching(true);
+    setSearchError(null);
+    try {
+      const results = await searchPlaces(q);
+      setSearchResults(results);
+      if (results.length === 0) {
+        setSearchError("Walang nakitang lugar. I-drag na lang ang pin sa mapa.");
+      }
+    } catch {
+      setSearchError("Hindi gumana ang search. Subukan ulit.");
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const pickResult = (r: GeoResult) => {
+    const next = { lat: r.lat, lng: r.lng };
+    setPin(next);
+    setMapTarget({ ...next, key: Date.now() });
+    setSearchResults([]);
   };
 
   useEffect(() => {
@@ -207,6 +266,12 @@ export default function ReportingDashboard() {
   // 1. Core Category Event Handler
   const handleCategoryClick = async (category: string) => {
     setChosenCategory(category);
+    setPin(null);
+    setMapTarget(null);
+    setLocateError(null);
+    setSearchQuery("");
+    setSearchResults([]);
+    setSearchError(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
       fileInputRef.current.click(); // Triggers device native system capture sheet intent
@@ -241,12 +306,20 @@ export default function ReportingDashboard() {
     e.preventDefault();
     if (isSubmitting || !chosenCategory) return;
 
+    if (!pin) {
+      setReportError("Maglagay muna ng pin sa lugar ng emergency.");
+      return;
+    }
+
     setIsSubmitting(true);
     setReportError(null);
 
     try {
-      const coords = await fetchCoordinates();
-      const result = await createEmergencyRequest(chosenCategory, coords, description);
+      const result = await createEmergencyRequest(
+        chosenCategory,
+        { latitude: pin.lat, longitude: pin.lng },
+        description
+      );
 
       if (!result.success) {
         setReportError(result.error || "Could not submit your report.");
@@ -463,7 +536,7 @@ export default function ReportingDashboard() {
           <div className="absolute inset-0 bg-black/50 backdrop-blur-xs flex items-end justify-center z-50">
             <form
               onSubmit={handleFinalSubmit}
-              className="w-full bg-white rounded-t-4xl p-6 shadow-[0_-8px_32px_rgba(0,0,0,0.15)] flex flex-col gap-4 border-t border-zinc-100 max-w-105"
+              className="w-full max-h-[92dvh] overflow-y-auto bg-white rounded-t-4xl p-6 shadow-[0_-8px_32px_rgba(0,0,0,0.15)] flex flex-col gap-4 border-t border-zinc-100 max-w-105"
             >
               <div className="w-12 h-1.5 bg-zinc-200 rounded-full mx-auto mb-1" />
               <h3 className="text-[1.3rem] font-extrabold text-center tracking-tight text-black">I-report ang Detalye</h3>
@@ -480,6 +553,82 @@ export default function ReportingDashboard() {
                   </button>
                 </div>
               )}
+
+              {/* Location: GPS by default, drag or tap to move, search to jump */}
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold uppercase tracking-wide text-zinc-500">
+                    Saan ang emergency?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={locateMe}
+                    disabled={locating}
+                    className="text-xs font-bold text-[#0d8369] disabled:opacity-50"
+                  >
+                    {locating ? "Kinukuha ang GPS..." : "Gamitin ang lokasyon ko"}
+                  </button>
+                </div>
+
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleSearch();
+                      }
+                    }}
+                    placeholder="Hanapin ang kalye o landmark..."
+                    aria-label="Hanapin ang lugar"
+                    className="flex-1 min-w-0 border border-zinc-200 rounded-xl px-3 py-2.5 text-sm bg-zinc-50 text-[#0a0a0a] focus:outline-none focus:border-zinc-800"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSearch}
+                    disabled={searching || !searchQuery.trim()}
+                    className="px-4 rounded-xl bg-[#111] text-white text-xs font-bold disabled:opacity-50"
+                  >
+                    {searching ? "..." : "Hanapin"}
+                  </button>
+                </div>
+
+                {searchError && (
+                  <p className="text-xs text-[#8a1c13]" role="alert">
+                    {searchError}
+                  </p>
+                )}
+
+                {searchResults.length > 0 && (
+                  <ul className="flex flex-col max-h-40 overflow-y-auto rounded-xl border border-zinc-200 bg-white">
+                    {searchResults.map((r, i) => (
+                      <li key={`${r.lat}-${r.lng}-${i}`} className="border-b border-zinc-100 last:border-b-0">
+                        <button
+                          type="button"
+                          onClick={() => pickResult(r)}
+                          className="w-full text-left px-3 py-2 text-xs text-zinc-800 hover:bg-zinc-50"
+                        >
+                          {r.label}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                <ReportMap
+                  pin={pin}
+                  fallbackCenter={DEFAULT_CENTER}
+                  target={mapTarget}
+                  onPinChange={setPin}
+                />
+
+                <p className="text-[11px] text-zinc-500">
+                  I-drag ang pin o i-tap ang mapa para ilipat ito sa eksaktong lugar.
+                </p>
+                {locateError && <p className="text-xs text-amber-700">{locateError}</p>}
+              </div>
 
               <div className="flex flex-col gap-1.5">
                 <label htmlFor="sheet-desc-area" className="text-xs font-extrabold uppercase tracking-wide text-zinc-500">
@@ -498,11 +647,16 @@ export default function ReportingDashboard() {
 
               <button
                 type="submit"
-                disabled={isSubmitting}
+                disabled={isSubmitting || !pin}
                 className="w-full py-4 mt-2 bg-[#111] text-white font-extrabold rounded-[18px] shadow-lg transition active:scale-[0.98] disabled:opacity-50 cursor-pointer text-center"
               >
                 {isSubmitting ? "Ipinapadala..." : "Proceed to Call"}
               </button>
+              {!pin && (
+                <p className="text-center text-[11px] text-zinc-500">
+                  Ilagay muna ang pin sa lugar ng emergency.
+                </p>
+              )}
             </form>
           </div>
         )}
