@@ -69,7 +69,7 @@ export async function getResidentEmergencyHistoryAction(): Promise<EmergencyHist
 
   // Query the parent request table to get both Resolved and Cancelled emergencies
   const { data, error } = await supabase
-    .from("tbl_emergency_request") // <-- Verify exact parent table name
+    .from("tbl_emergency_req") // <-- Verify exact parent table name
     .select(`
       id,
       category,
@@ -85,7 +85,7 @@ export async function getResidentEmergencyHistoryAction(): Promise<EmergencyHist
       )
     `)
     .eq("resident_id", residentId)
-    .in("status", ["Resolved", "Cancelled", "resolved", "cancelled"])
+    .in("status", ["resolved", "cancelled"])
     .order("created_at", { ascending: false });
 
   if (error) {
