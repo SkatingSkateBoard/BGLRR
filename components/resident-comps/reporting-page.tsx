@@ -188,7 +188,7 @@ export default function ReportingDashboard() {
   const [capturedPhoto, setCapturedPhoto] = useState<string | null>(null);
   const [isPopupOpen, setIsPopupOpen] = useState(false);
 
-  // Sheet flow: photo → notes → where → (map)
+  // Sheet flow: photo → notes → where → (map, only for "Hindi, ibang lugar")
   const [step, setStep] = useState<Step>("photo");
 
   // Actual File
@@ -196,11 +196,9 @@ export default function ReportingDashboard() {
 
   // Location state
   // reporterGps: the reporter's own GPS, always sent as the reporter location.
-  // pin: the emergency location the sheet shows (GPS when "Oo", or wherever the map pin is).
-  // isPinned: true only when the reporter chose "Hindi, ibang lugar" and set a pin.
+  // pin: the emergency location picked on the map. Only sent as pinned when the reporter chose "Hindi, ibang lugar".
   const [reporterGps, setReporterGps] = useState<LatLng | null>(null);
   const [pin, setPin] = useState<LatLng | null>(null);
-  const [isPinned, setIsPinned] = useState(false);
   const [mapTarget, setMapTarget] = useState<FlyTarget | null>(null);
   const [locating, setLocating] = useState(false);
   const [locateError, setLocateError] = useState<string | null>(null);
@@ -210,6 +208,8 @@ export default function ReportingDashboard() {
   const [searchResults, setSearchResults] = useState<GeoResult[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
+
+  const busy = locating || isSubmitting;
 
   const getPosition = (options?: PositionOptions): Promise<GeolocationPosition> => {
     return new Promise((resolve, reject) => {
@@ -231,7 +231,7 @@ export default function ReportingDashboard() {
       }
       return next;
     } catch {
-      setLocateError("Hindi makuha ang GPS. I-search ang lugar o i-tap ang mapa para ilagay ang pin.");
+      setLocateError("Hindi makuha ang GPS. Subukan ulit o piliin ang ibang lugar sa mapa.");
       return null;
     } finally {
       setLocating(false);
@@ -278,7 +278,6 @@ export default function ReportingDashboard() {
     setChosenCategory(category);
     setPin(null);
     setReporterGps(null);
-    setIsPinned(false);
     setMapTarget(null);
     setLocateError(null);
     setSearchQuery("");
@@ -323,7 +322,6 @@ export default function ReportingDashboard() {
     setDescription("");
     setPin(null);
     setReporterGps(null);
-    setIsPinned(false);
     setMapTarget(null);
     setSearchQuery("");
     setSearchResults([]);
@@ -334,15 +332,11 @@ export default function ReportingDashboard() {
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
-  // 2. Form Submission Management
-  const handleFinalSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  // 2. Sends the report.
+  // gps: the reporter's own location (null if GPS was not available).
+  // pinnedAt: the emergency location picked on the map. Only passed for "Hindi, ibang lugar".
+  const submitReport = async (gps: LatLng | null, pinnedAt: LatLng | null) => {
     if (isSubmitting || !chosenCategory) return;
-
-    if (!pin) {
-      setReportError("Maglagay muna ng pin sa lugar ng emergency.");
-      return;
-    }
 
     setIsSubmitting(true);
     setReportError(null);
@@ -350,9 +344,9 @@ export default function ReportingDashboard() {
     try {
       const result = await createEmergencyRequest(
         chosenCategory,
-        reporterGps ? { latitude: reporterGps.lat, longitude: reporterGps.lng } : null,
+        gps ? { latitude: gps.lat, longitude: gps.lng } : null,
         description,
-        isPinned ? { latitude: pin.lat, longitude: pin.lng } : null
+        pinnedAt ? { latitude: pinnedAt.lat, longitude: pinnedAt.lng } : null
       );
 
       if (!result.success) {
@@ -399,6 +393,27 @@ export default function ReportingDashboard() {
       );
       setIsSubmitting(false);
     }
+  };
+
+  // "Oo, nandito ako": use the GPS as the location and send straight away. Not pinned.
+  const handleHere = async () => {
+    const gps = await locateMe(false);
+    if (!gps) return; // locateError is shown; the reporter can pick "Hindi, ibang lugar" instead
+    await submitReport(gps, null);
+  };
+
+  // "Hindi, ibang lugar": open the map. The report is sent from the map once a pin is set.
+  const handleOtherPlace = async () => {
+    if (!pin) {
+      await locateMe(true); // start the pin at GPS if we can; otherwise the map opens at the default center
+    }
+    setStep("map");
+  };
+
+  // "Kumpirmahin ang lokasyon" on the map: send the report as pinned.
+  const handleConfirmPin = () => {
+    if (!pin) return;
+    submitReport(reporterGps, pin);
   };
 
   const handleLogout = async () => {
@@ -567,7 +582,7 @@ export default function ReportingDashboard() {
           pindot mo, rescue ko
         </p>
 
-        {/* FULL-SCREEN LOCATION PICKER (step "map") */}
+        {/* FULL-SCREEN LOCATION PICKER (step "map", only for "Hindi, ibang lugar") */}
         {isPopupOpen && step === "map" && (
           <div className="fixed inset-0 z-[60] mx-auto flex max-w-105 flex-col bg-white">
             <div className="relative min-h-0 flex-1">
@@ -579,35 +594,53 @@ export default function ReportingDashboard() {
                 onPinChange={setPin}
               />
 
-              {/* Floating search */}
+              {/* Floating back button + search */}
               <div className="absolute left-3 right-3 top-3 z-[1000] flex flex-col gap-2">
-                <div className="flex items-center gap-2 rounded-2xl bg-white p-1.5 pl-3 shadow-[0_6px_20px_rgba(0,0,0,0.18)]">
-                  <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0 text-zinc-400" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                    <circle cx="11" cy="11" r="7" />
-                    <path d="m20 20-3.5-3.5" strokeLinecap="round" />
-                  </svg>
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        handleSearch();
-                      }
-                    }}
-                    placeholder="Hanapin ang kalye o landmark"
-                    aria-label="Hanapin ang lugar"
-                    className="min-w-0 flex-1 bg-transparent py-1.5 text-sm text-[#0a0a0a] outline-none placeholder:text-zinc-400"
-                  />
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={handleSearch}
-                    disabled={searching || !searchQuery.trim()}
-                    className="rounded-xl bg-[#111] px-4 py-2 text-xs font-bold text-white disabled:opacity-40"
+                    onClick={() => {
+                      setSearchResults([]);
+                      setSearchError(null);
+                      setStep("where");
+                    }}
+                    disabled={isSubmitting}
+                    aria-label="Balik"
+                    className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-white text-zinc-800 shadow-[0_6px_20px_rgba(0,0,0,0.18)] active:scale-95 disabled:opacity-50"
                   >
-                    {searching ? "..." : "Hanapin"}
+                    <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M15 18l-6-6 6-6" />
+                    </svg>
                   </button>
+
+                  <div className="flex min-w-0 flex-1 items-center gap-2 rounded-2xl bg-white p-1.5 pl-3 shadow-[0_6px_20px_rgba(0,0,0,0.18)]">
+                    <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0 text-zinc-400" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                      <circle cx="11" cy="11" r="7" />
+                      <path d="m20 20-3.5-3.5" strokeLinecap="round" />
+                    </svg>
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          handleSearch();
+                        }
+                      }}
+                      placeholder="Hanapin ang kalye o landmark"
+                      aria-label="Hanapin ang lugar"
+                      className="min-w-0 flex-1 bg-transparent py-1.5 text-sm text-[#0a0a0a] outline-none placeholder:text-zinc-400"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleSearch}
+                      disabled={searching || !searchQuery.trim()}
+                      className="rounded-xl bg-[#111] px-4 py-2 text-xs font-bold text-white disabled:opacity-40"
+                    >
+                      {searching ? "..." : "Hanapin"}
+                    </button>
+                  </div>
                 </div>
 
                 {searchError && (
@@ -644,7 +677,7 @@ export default function ReportingDashboard() {
               <button
                 type="button"
                 onClick={() => locateMe()}
-                disabled={locating}
+                disabled={busy}
                 className="w-full rounded-[18px] border border-zinc-300 py-3 text-sm font-bold text-zinc-800 transition hover:bg-zinc-100 disabled:opacity-50"
               >
                 {locating ? "Kinukuha ang lokasyon..." : "Kunin lokasyon ko"}
@@ -654,13 +687,19 @@ export default function ReportingDashboard() {
                 <p className="rounded-xl bg-amber-50 p-2.5 text-xs text-amber-800">{locateError}</p>
               )}
 
+              {reportError && (
+                <p className="rounded-xl border border-[#b42318] bg-[#fff1f0] p-2.5 text-xs text-[#8a1c13]" role="alert">
+                  {reportError}
+                </p>
+              )}
+
               <button
                 type="button"
-                onClick={() => setStep("where")}
-                disabled={!pin}
+                onClick={handleConfirmPin}
+                disabled={!pin || busy}
                 className="w-full rounded-[18px] bg-[#111] py-4 text-center font-extrabold text-white shadow-lg transition active:scale-[0.98] disabled:opacity-50"
               >
-                Kumpirmahin ang lokasyon
+                {isSubmitting ? "Ipinapadala..." : "Kumpirmahin ang lokasyon"}
               </button>
             </div>
           </div>
@@ -669,10 +708,7 @@ export default function ReportingDashboard() {
         {/* STEP SHEET: photo → notes → where */}
         {isPopupOpen && step !== "map" && (
           <div className="absolute inset-0 bg-black/50 backdrop-blur-xs flex items-end justify-center z-50">
-            <form
-              onSubmit={handleFinalSubmit}
-              className="w-full max-h-[92dvh] overflow-y-auto bg-white rounded-t-4xl px-6 pt-3 pb-6 shadow-[0_-8px_32px_rgba(0,0,0,0.15)] flex flex-col gap-5 border-t border-zinc-100 max-w-105"
-            >
+            <div className="w-full max-h-[92dvh] overflow-y-auto bg-white rounded-t-4xl px-6 pt-3 pb-6 shadow-[0_-8px_32px_rgba(0,0,0,0.15)] flex flex-col gap-5 border-t border-zinc-100 max-w-105">
               <div className="w-12 h-1.5 bg-zinc-200 rounded-full mx-auto" />
 
               {/* Step indicator */}
@@ -765,67 +801,81 @@ export default function ReportingDashboard() {
               {/* STEP 3: WHERE */}
               {step === "where" && (
                 <>
-                  <h3 className="text-center text-[1.25rem] font-extrabold tracking-tight text-black">
-                    Nasa lugar mo ba ang emergency?
-                  </h3>
+                  <div className="flex flex-col items-center gap-2 text-center">
+                    <div className="grid h-14 w-14 place-items-center rounded-full bg-red-50 text-red-600">
+                      <svg viewBox="0 0 24 24" className="h-7 w-7" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z" />
+                        <circle cx="12" cy="9.5" r="2.5" />
+                      </svg>
+                    </div>
+                    <h3 className="text-[1.25rem] font-extrabold tracking-tight text-black">
+                      Nasaan ang emergency?
+                    </h3>
+                    <p className="text-sm text-zinc-500">
+                      Piliin kung nasaan ka para mabilis kang mahanap ng responder.
+                    </p>
+                  </div>
 
-                  {/* "Oo": use the GPS as the location. Not pinned. */}
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      setIsPinned(false);
-                      await locateMe();
-                    }}
-                    disabled={locating}
-                    className="w-full rounded-[18px] border-2 border-[#111] py-4 text-center font-extrabold text-[#111] transition active:scale-[0.98] disabled:opacity-50"
-                  >
-                    {locating ? "Kinukuha ang GPS..." : "Oo, nandito ako"}
-                  </button>
+                  <div className="flex flex-col gap-3">
+                    {/* "Oo": GPS location, sent right away. */}
+                    <button
+                      type="button"
+                      onClick={handleHere}
+                      disabled={busy}
+                      className="flex w-full items-center gap-4 rounded-[20px] bg-[#111] px-5 py-4 text-left text-white shadow-lg transition active:scale-[0.98] disabled:opacity-50"
+                    >
+                      <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-white/15">
+                        <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M5 12.5l4.5 4.5L19 7.5" />
+                        </svg>
+                      </span>
+                      <span className="flex flex-col">
+                        <span className="font-extrabold">Oo, nandito ako</span>
+                        <span className="text-xs text-white/70">Gagamitin ang GPS ng phone mo</span>
+                      </span>
+                    </button>
 
-                  {/* "Hindi": pin a different place on the map. Pinned. */}
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      setIsPinned(true);
-                      if (!pin) await locateMe();
-                      setStep("map");
-                    }}
-                    disabled={locating}
-                    className="w-full rounded-[18px] border border-zinc-300 py-4 text-center font-bold text-zinc-800 transition active:scale-[0.98] disabled:opacity-50"
-                  >
-                    Hindi, ibang lugar
-                  </button>
+                    {/* "Hindi": pick the place on the map first. */}
+                    <button
+                      type="button"
+                      onClick={handleOtherPlace}
+                      disabled={busy}
+                      className="flex w-full items-center gap-4 rounded-[20px] border border-zinc-200 bg-white px-5 py-4 text-left text-zinc-900 transition active:scale-[0.98] disabled:opacity-50"
+                    >
+                      <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-zinc-100">
+                        <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M9 4l-6 2v14l6-2 6 2 6-2V4l-6 2-6-2z" />
+                          <path d="M9 4v14M15 6v14" />
+                        </svg>
+                      </span>
+                      <span className="flex flex-col">
+                        <span className="font-extrabold">Hindi, ibang lugar</span>
+                        <span className="text-xs text-zinc-500">Ilagay ang pin sa mapa</span>
+                      </span>
+                    </button>
+                  </div>
 
-                  <p className="text-center text-xs text-zinc-500">
-                    {pin
-                      ? isPinned
-                        ? "Naka-pin sa ibang lugar ang emergency."
-                        : "Gagamitin ang lokasyon mo."
-                      : "Pumili muna ng isa sa itaas."}
-                  </p>
+                  {(locating || isSubmitting) && (
+                    <p className="text-center text-xs font-semibold text-zinc-500">
+                      {isSubmitting ? "Ipinapadala ang report..." : "Kinukuha ang GPS..."}
+                    </p>
+                  )}
+
                   {locateError && (
                     <p className="rounded-xl bg-amber-50 p-2.5 text-xs text-amber-800">{locateError}</p>
                   )}
 
-                  <div className="grid grid-cols-[1fr_2fr] gap-3">
-                    <button
-                      type="button"
-                      onClick={() => setStep("notes")}
-                      className="rounded-[18px] border border-zinc-300 py-4 font-bold text-zinc-800"
-                    >
-                      Balik
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={isSubmitting || !pin}
-                      className="rounded-[18px] bg-[#111] py-4 text-center font-extrabold text-white shadow-lg transition active:scale-[0.98] disabled:opacity-50"
-                    >
-                      {isSubmitting ? "Ipinapadala..." : "Proceed to Call"}
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setStep("notes")}
+                    disabled={busy}
+                    className="self-center text-sm font-bold text-zinc-500 underline disabled:opacity-40"
+                  >
+                    Balik
+                  </button>
                 </>
               )}
-            </form>
+            </div>
           </div>
         )}
 

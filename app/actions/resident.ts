@@ -100,7 +100,7 @@ export async function createEmergencyRequest(
           status: "pending",
           initial_latitude: coords?.latitude ?? null,
           initial_longitude: coords?.longitude ?? null,
-          pinned: pinned !== null,
+          isPinned: pinned !== null,
           pinned_latitude: pinned?.latitude ?? null,
           pinned_longitude: pinned?.longitude ?? null,
           resident_description: description,
