@@ -314,14 +314,14 @@ export async function discardFalseAlarm(
     return { success: false, error: reqErr?.message ?? "Request not found." };
   }
 
-  // 3. Keep the audio recording & notes in tbl_emergency_result for proof
-  const { error: resErr } = await admin.from("tbl_emergency_result").upsert(
+   const { error: resErr } = await admin.from("tbl_emergency_result").upsert(
     {
       emergency_req_id: requestId,
       resident_id: req.resident_id,
       operator_notes: notes.trim().slice(0, 5000) || "Marked as false alarm / prank call.",
       audio_path: storagePath,
       summary: "Cancelled (False alarm / prank call)",
+      cancelled_at: new Date().toISOString(),
     },
     { onConflict: "emergency_req_id" }
   );
