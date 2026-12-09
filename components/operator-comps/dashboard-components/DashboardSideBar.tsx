@@ -11,15 +11,6 @@ import { AnnouncementsScreen } from "./Announcements";
 import { HistoryPage } from "./History";
 import { BlotterScreen } from "./Blotter";
 
-type SectionId =
-  | "overview"
-  | "emergencies"
-  | "history"
-  | "residents"
-  | "appointment"
-  | "announcement"
-  | "export";
-
 export function DashboardSideBar() {
   // CSS CLASSES
   const mainScreenClass = `
@@ -89,11 +80,77 @@ export function DashboardSideBar() {
        `;
 
   // STATES & METHODS
-  const [supabase] = React.useState(createClient);
-  const [selected, setSelected] = React.useState<SectionId>("overview");
+  const [supabase] = React.useState(() => createClient());
+  const [activeTab, setActiveTab] = React.useState<string>("Overview");
   const [showProfileMenu, setShowProfileMenu] = React.useState(false);
   const [isLoggingOut, setIsLoggingOut] = React.useState(false);
   const [operatorName, setOperatorName] = React.useState("Loading...");
+
+  const [counts, setCounts] = React.useState({
+    emergencies: 0,
+    residents: 0,
+    appointment: 0,
+  });
+
+  // Pending counts for the badges. Runs in the browser, so it uses no Worker CPU.
+  const fetchCounts = React.useCallback(async () => {
+    const [em, res, ap] = await Promise.all([
+      supabase
+        .from("tbl_emergency_req")
+        .select("*", { count: "exact", head: true })
+        .eq("status", "pending"),
+      supabase
+        .from("tbl_resident")
+        .select("*", { count: "exact", head: true })
+        .eq("status", "pending"),
+      supabase
+      .from("tbl_appointment_blotter")
+      .select("*", { count: "exact", head: true })
+      .eq("blotter_status", "pending"),
+    ]);
+
+    [em, res, ap].forEach((r) => {
+      if (r.error) console.error("Count failed:", r.error.message);
+    });
+
+    setCounts({
+      emergencies: em.count ?? 0,
+      residents: res.count ?? 0,
+      appointment: ap.count ?? 0,
+    });
+  }, [supabase]);
+
+  // Initial load plus live updates from Supabase Realtime
+  React.useEffect(() => {
+    fetchCounts();
+
+    const channel = supabase
+      .channel("sidebar-pending-counts")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "tbl_emergency_req" },
+        () => fetchCounts(),
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "tbl_resident" },
+        () => fetchCounts(),
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "tbl_appointment_blotter" },
+        () => fetchCounts(),
+      )
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR") {
+          console.error("Realtime counts channel failed");
+        }
+      });
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [fetchCounts, supabase]);
 
   // Load the logged-in operator's name from tbl_operator
   React.useEffect(() => {
@@ -118,7 +175,9 @@ export function DashboardSideBar() {
       }
 
       if (active) {
-        const name = [data?.first_name, data?.surname].filter(Boolean).join(" ");
+        const name = [data?.first_name, data?.surname]
+          .filter(Boolean)
+          .join(" ");
         setOperatorName(name || "Operator");
       }
     })();
@@ -127,17 +186,6 @@ export function DashboardSideBar() {
       active = false;
     };
   }, [supabase]);
-
-  // Replace these with real values once you hook up the data.
-  const counts: Record<SectionId, number> = {
-    overview: 0,
-    emergencies: 0,
-    history: 0,
-    residents: 0,
-    appointment: 0,
-    announcement: 0,
-    export: 0,
-  };
 
   async function handleLogout() {
     try {
@@ -152,14 +200,13 @@ export function DashboardSideBar() {
   const renderSideButton = (
     Icon: IconName,
     label: string,
-    section: SectionId,
+    count: number = 0,
   ) => {
-    const isActive = selected === section;
-    const count = counts[section];
+    const isActive = activeTab === label;
 
     return (
       <div
-        onClick={() => setSelected(section)}
+        onClick={() => setActiveTab(label)}
         className={`cursor-pointer ${
           isActive ? sideButtonActiveClass : sideButtonClass
         }`}
@@ -193,6 +240,18 @@ export function DashboardSideBar() {
     );
   };
 
+  const screens: Record<string, React.ReactNode> = {
+    Overview: <PlaceholderScreen title="Overview" />,
+    History: <HistoryPage />,
+    Emergencies: <EmergenciesScreen />,
+    Residents: <RegisteredScreen />,
+    "Blotter Appointments": <BlotterScreen />,
+    Announcements: <AnnouncementsScreen />,
+    "Export Summary": <PlaceholderScreen title="Export Summary" />,
+  };
+
+  const menuScreen = screens[activeTab] || <PlaceholderScreen title="Overview" />;
+
   return (
     <div className="relative h-screen w-full bg-white flex flex-row font-body">
       <div className={sideBarClass}>
@@ -216,9 +275,9 @@ export function DashboardSideBar() {
         <div className={sideBarMainClass}>
           <div className={sideSectionClass}>
             <h1 className={sideHeaderTitleClass}>Manage</h1>
-            {renderSideButton("layout-grid", "Overview", "overview")}
-            {renderSideButton("cross", "Emergencies", "emergencies")}
-            {renderSideButton("scroll", "History", "history")}
+            {renderSideButton("layout-grid", "Overview")}
+            {renderSideButton("cross", "Emergencies", counts.emergencies)}
+            {renderSideButton("scroll", "History")}
           </div>
 
           <div className="px-4">
@@ -227,11 +286,15 @@ export function DashboardSideBar() {
 
           <div className={sideSectionClass}>
             <h1 className={sideHeaderTitleClass}>Pendings</h1>
-            {renderSideButton("user-round-check", "Residents", "residents")}
+            {renderSideButton(
+              "user-round-check",
+              "Residents",
+              counts.residents,
+            )}
             {renderSideButton(
               "calendar-arrow-right",
               "Blotter Appointments",
-              "appointment",
+              counts.appointment,
             )}
           </div>
 
@@ -241,8 +304,8 @@ export function DashboardSideBar() {
 
           <div className={sideSectionClass}>
             <h1 className={sideHeaderTitleClass}>Tools</h1>
-            {renderSideButton("megaphone", "Announcements", "announcement")}
-            {renderSideButton("download", "Export Summary", "export")}
+            {renderSideButton("megaphone", "Announcements")}
+            {renderSideButton("download", "Export Summary")}
           </div>
         </div>
 
@@ -286,32 +349,9 @@ export function DashboardSideBar() {
           </div>
         </div>
       </div>
-
-      <div className={mainScreenClass}>
-        <DashboardSectionContent section={selected} />
-      </div>
+      <div className={mainScreenClass}>{menuScreen}</div>
     </div>
   );
-}
-
-function DashboardSectionContent({ section }: { section: SectionId }) {
-  switch (section) {
-    case "emergencies":
-      return <EmergenciesScreen />;
-    case "history":
-      return <HistoryPage />;
-    case "residents":
-      return <RegisteredScreen />;
-    case "appointment":
-      return <BlotterScreen />;
-    case "announcement":
-      return <AnnouncementsScreen />;
-    case "overview":
-      // Replace with <AnalyticsScreen /> once you have that component.
-      return <PlaceholderScreen title="Overview" />;
-    default:
-      return <PlaceholderScreen title="To be started" />;
-  }
 }
 
 function PlaceholderScreen({ title }: { title: string }) {
