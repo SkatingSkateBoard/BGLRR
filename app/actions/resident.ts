@@ -4,7 +4,7 @@
 
 import { createClient, createAdminClient } from "@/utils/supabase/server";
 import { AccessToken, LiveKitAPI } from "livekit-server-sdk";
-const ACTIVE_STATUSES = ["pending", "dispatched", "responding"];
+const ACTIVE_STATUSES = ["pending", "active","on-standby", "resolving"];
 type EmergencyData = {
   id: number;
   status: string;
