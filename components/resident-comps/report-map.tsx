@@ -10,11 +10,29 @@ export type FlyTarget = LatLng & { key: number };
 
 const pinIcon = divIcon({
   className: "",
-  html: `<div style="width:110px;height:30px;display:flex;align-items:center;justify-content:center"><div style="background:#dc2626;color:#fff;font:700 11px system-ui;padding:5px 10px;border-radius:9999px;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.35);white-space:nowrap">Emergency</div></div>`,
-  iconSize: [110, 30],
-  iconAnchor: [55, 15],
+  html: `
+    <style>
+      @keyframes emgPulse {
+        from { transform: scale(0.3); opacity: 0.8; }
+        to   { transform: scale(1.6); opacity: 0; }
+      }
+    </style>
+    <div style="position:relative;width:56px;height:64px">
+      <span style="position:absolute;left:8px;top:45px;width:40px;height:16px;border-radius:9999px;background:rgba(220,38,38,.45);animation:emgPulse 1.8s ease-out infinite"></span>
+      <svg width="40" height="52" viewBox="0 0 40 52" style="position:absolute;left:8px;top:2px;filter:drop-shadow(0 4px 5px rgba(0,0,0,.35))">
+        <defs>
+          <linearGradient id="emgPinGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#f26a6a"/>
+            <stop offset="1" stop-color="#b52626"/>
+          </linearGradient>
+        </defs>
+        <path d="M20 1C9.5 1 1 9.5 1 20c0 13.5 19 31 19 31s19-17.5 19-31C39 9.5 30.5 1 20 1z" fill="url(#emgPinGrad)" stroke="#fff" stroke-width="2.5"/>
+        <path d="M20 11v18M11 20h18" stroke="#fff" stroke-width="5" stroke-linecap="round"/>
+      </svg>
+    </div>`,
+  iconSize: [56, 64],
+  iconAnchor: [28, 53],
 });
-
 /** Flies the map to a new target when the user picks a search result or taps "Ibalik sa GPS ko". */
 function Recenter({ target }: { target: FlyTarget | null }) {
   const map = useMap();

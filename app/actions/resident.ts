@@ -55,8 +55,9 @@ async function buildLiveKitSession(emergencyId: number, residentId: number) {
 
 export async function createEmergencyRequest(
   category: string,
-  coords: { latitude: number; longitude: number } | null,
-  description: string | null
+  coords: { latitude: number; longitude: number } | null, // reporter's own GPS
+  description: string | null,
+  pinned: { latitude: number; longitude: number } | null = null // emergency location, only if pinned
 ) {
   // 1. GLOBAL SAFETY NET: Catches absolutely any runtime panic safely
   try {
@@ -91,14 +92,17 @@ export async function createEmergencyRequest(
     const isNewRequest = !existingReq;
 
     if (!existingReq) {
-      const { data, error } = await supabase
+        const { data, error } = await supabase
         .from("tbl_emergency_req")
         .insert({
           resident_id: resident.id,
           category: category,
           status: "pending",
-          current_latitude: coords?.latitude ?? null,
-          current_longitude: coords?.longitude ?? null,
+          initial_latitude: coords?.latitude ?? null,
+          initial_longitude: coords?.longitude ?? null,
+          pinned: pinned !== null,
+          pinned_latitude: pinned?.latitude ?? null,
+          pinned_longitude: pinned?.longitude ?? null,
           resident_description: description,
           photo_emergency: null,
         })
