@@ -19,6 +19,7 @@ import {
   processCallRecording,
   discardFalseAlarm,
 } from "@/app/actions/livekit";
+import { getOperatorCallSummary, type OperatorCallSummary } from "@/app/actions/operator-call-actions";
 import { useCallRecorder } from "@/app/hooks/useCallRecorder";
 import { useKrispNoiseFilter } from "@livekit/components-react/krisp";
 import { createClient } from "@/utils/supabase/client";
@@ -38,13 +39,9 @@ import {
   Radio,
   ShieldAlert,
   Users,
+  Camera,
 } from "lucide-react";
-import {
-  CATEGORY_CONFIG,
-  DEFAULT_CATEGORY,
-  DEFAULT_RESPONDER,
-  DEFAULT_CALLER,
-} from './call-configs'
+import { CATEGORY_CONFIG, toCategoryKey } from "./call-configs";
 
 // The map is client-only because Leaflet needs `window`.
 const CallMap = dynamic(() => import("@/components/call/call-map"), {
@@ -55,6 +52,16 @@ const CallMap = dynamic(() => import("@/components/call/call-map"), {
     </div>
   ),
 });
+
+// Responder branch tag colors. Branch comes from tbl_responder.branch.
+const BRANCH_STYLE: Record<string, string> = {
+  BFP: "border-red-200 bg-red-50 text-red-600",
+  BHERT: "border-emerald-200 bg-emerald-50 text-emerald-700",
+  BPSO: "border-blue-200 bg-blue-50 text-blue-700",
+};
+
+const branchClass = (branch: string | null) =>
+  BRANCH_STYLE[branch ?? ""] ?? "border-slate-200 bg-slate-50 text-slate-600";
 
 type BusyAction = "notify" | "false" | "leave" | null;
 type Tab = "overview" | "general" | "medical";
@@ -115,11 +122,6 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
   const [tab, setTab] = useState<Tab>("overview");
   const { start, stopSession, finalize, clear } = useCallRecorder(room, requestId);
 
-  // ---- Category / responder / caller (placeholders until backend wiring) ----
-  const category = CATEGORY_CONFIG[DEFAULT_CATEGORY];
-  const responder = DEFAULT_RESPONDER;
-  const caller = DEFAULT_CALLER;
-
   // ---- Shared call presence -------------------------------------------------
   const [supabase] = useState(() => createClient());
   const [presenceChannel, setPresenceChannel] = useState<RealtimeChannel | null>(null);
@@ -148,6 +150,50 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
   // ---- Live map: resident, responder, and this operator's own position ------
   const { mine: operatorFix, resident: residentFix, responder: responderFix } =
     useOperatorLocations(supabase, roomId, roomConnected);
+
+  // ---- Call summary from Supabase -------------------------------------------
+  // Reloads when the emergency row changes, e.g. when a responder claims the call.
+  const [summary, setSummary] = useState<OperatorCallSummary | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const load = () => {
+      getOperatorCallSummary(requestId).then((res) => {
+        if (!cancelled && res.success) setSummary(res.data);
+      });
+    };
+    load();
+
+    const channel = supabase
+      .channel(`emergency-row-${requestId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "tbl_emergency_req",
+          filter: `id=eq.${requestId}`,
+        },
+        () => load()
+      )
+      .subscribe();
+
+    return () => {
+      cancelled = true;
+      supabase.removeChannel(channel);
+    };
+  }, [supabase, requestId]);
+
+  // Pinned: the emergency is at the pin, so the resident shows at their reporting GPS (not live).
+  // Not pinned: the resident's live location, falling back to the reporting GPS until it arrives.
+  const incident = summary?.isPinned ? summary.pinned : null;
+  const residentPin = summary?.isPinned
+    ? summary.reporter
+    : residentFix ?? summary?.reporter ?? null;
+
+  const category = summary ? CATEGORY_CONFIG[toCategoryKey(summary.category)] : null;
+  const caller = summary?.caller ?? null;
 
   useEffect(() => {
     if (!presenceChannel || !roomConnected) return;
@@ -358,7 +404,7 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
             <h1 className="text-sm font-bold text-slate-900">Emergency Call</h1>
             <span className="hidden h-5 w-px bg-slate-200 sm:block" />
             <span className="hidden truncate text-sm text-slate-500 sm:block">
-              {caller.name}
+              {caller?.name ?? "Loading…"}
             </span>
             <span
               className={
@@ -416,13 +462,17 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
             <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
               <div className="flex items-center gap-2 text-xs">
                 <span className="text-slate-500">Category:</span>
-                <span
-                  className={
-                    "rounded-md border px-2 py-0.5 text-[11px] font-semibold " + category.badgeClass
-                  }
-                >
-                  {category.label}
-                </span>
+                {category ? (
+                  <span
+                    className={
+                      "rounded-md border px-2 py-0.5 text-[11px] font-semibold " + category.badgeClass
+                    }
+                  >
+                    {category.label}
+                  </span>
+                ) : (
+                  <span className="text-slate-400">Loading…</span>
+                )}
               </div>
 
               <div className="mt-4 flex gap-5 border-b border-slate-100 text-xs">
@@ -444,16 +494,25 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
 
               {tab === "overview" && (
                 <div className="mt-4 space-y-3 text-sm">
-                  <Field label="Name" value={caller.name} />
-                  <Field label="Age" value={`${caller.age} years old`} />
-                  <Field label="Phone" value={caller.phone} />
+                  <Field label="Name" value={caller?.name ?? "Loading…"} />
+                  <Field
+                    label="Age"
+                    value={caller?.age != null ? `${caller.age} years old` : "—"}
+                  />
+                  <Field label="Phone" value={caller?.phone ?? "—"} />
                   <div className="border-t border-slate-100 pt-3" />
                   <Field
                     label="Permanent address"
-                    value={caller.permanentAddress ? "Yes" : "No"}
-                    valueClass={caller.permanentAddress ? "text-emerald-600" : "text-slate-500"}
+                    value={
+                      caller?.hasPermanentAddress == null
+                        ? "—"
+                        : caller.hasPermanentAddress
+                        ? "Yes"
+                        : "No"
+                    }
+                    valueClass={caller?.hasPermanentAddress ? "text-emerald-600" : "text-slate-500"}
                   />
-                  <Field label="Current address" value={caller.currentAddress} />
+                  <Field label="Current address" value={caller?.currentAddress ?? "—"} />
                 </div>
               )}
 
@@ -462,6 +521,48 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
               )}
               {tab === "medical" && (
                 <p className="mt-4 text-sm text-slate-500">Medical history will appear here.</p>
+              )}
+            </section>
+
+            {/* Resident's report */}
+            <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <p className="mb-3 text-xs font-semibold text-slate-600">Resident report</p>
+
+              {summary ? (
+                <div className="space-y-3 text-sm">
+                  <p className="whitespace-pre-wrap text-slate-700">
+                    {summary.residentDescription?.trim() || "No description provided."}
+                  </p>
+
+                  {summary.photoUrl ? (
+                    <a href={summary.photoUrl} target="_blank" rel="noreferrer" className="block">
+                      <img
+                        src={summary.photoUrl}
+                        alt="Litrato ng emergency"
+                        className="max-h-64 w-full rounded-xl bg-slate-100 object-contain"
+                      />
+                    </a>
+                  ) : (
+                    <p className="flex items-center gap-2 text-xs text-slate-400">
+                      <Camera className="h-3.5 w-3.5" />
+                      No photo attached.
+                    </p>
+                  )}
+
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-400">
+                    {summary.createdAt && (
+                      <span>
+                        Reported {new Date(summary.createdAt).toLocaleString("en-PH")}
+                      </span>
+                    )}
+                    <span>
+                      Location:{" "}
+                      {summary.isPinned ? "Pinned by resident" : "Resident's live location"}
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-xs text-slate-400">Loading report…</p>
               )}
             </section>
 
@@ -496,7 +597,8 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
               </div>
               <div className="overflow-hidden rounded-xl">
                 <CallMap
-                  resident={residentFix}
+                  incident={incident}
+                  resident={residentPin}
                   responder={responderFix}
                   operator={operatorFix}
                 />
@@ -508,6 +610,11 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
                 </p>
               )}
               <div className="mt-3 flex flex-wrap gap-3 text-[11px] text-slate-500">
+                {summary?.isPinned && (
+                  <span className="flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-full bg-orange-600" /> Emergency (pinned)
+                  </span>
+                )}
                 <span className="flex items-center gap-1.5">
                   <span className="h-2.5 w-2.5 rounded-full bg-red-600" /> Resident
                 </span>
@@ -525,21 +632,23 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
               <div className="space-y-2 text-sm">
                 <Field
                   label="Claimed"
-                  value={responder ? "Yes" : "No"}
-                  valueClass={responder ? "text-emerald-600" : "text-slate-500"}
+                  value={summary?.claimed ? "Yes" : "No"}
+                  valueClass={summary?.claimed ? "text-emerald-600" : "text-slate-500"}
                 />
-                {responder && (
+                {summary?.responder && (
                   <div className="flex items-center gap-2">
                     <span className="text-slate-400">Claimed by:</span>
-                    <span className="font-medium text-slate-800">{responder.name}</span>
-                    <span
-                      className={
-                        "rounded-md border px-2 py-0.5 text-[11px] font-semibold " +
-                        responder.tagClass
-                      }
-                    >
-                      {responder.tag}
-                    </span>
+                    <span className="font-medium text-slate-800">{summary.responder.name}</span>
+                    {summary.responder.branch && (
+                      <span
+                        className={
+                          "rounded-md border px-2 py-0.5 text-[11px] font-semibold " +
+                          branchClass(summary.responder.branch)
+                        }
+                      >
+                        {summary.responder.branch}
+                      </span>
+                    )}
                   </div>
                 )}
               </div>
