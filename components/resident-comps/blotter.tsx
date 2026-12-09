@@ -172,7 +172,7 @@ function requestDetail(row: MyBlotterRow, status: DisplayStatus): string {
     const date = formatDay(row.appointment_date);
     return row.blotter_status === "pending"
       ? `Requested for ${date}. This date has passed without a confirmed time.`
-      : `${date}${row.appointment_time ? ` at ${formatTime(row.appointment_time)}` : ""}. This visit has passed.`;
+      : `${date}${row.appointment_time ? ` at ${formatTime(row.appointment_time)}` : ""}. This request/visit has passed by a week.`;
   }
   if (status === "rejected") {
     return row.rejection_reason
