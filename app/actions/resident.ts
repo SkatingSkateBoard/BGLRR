@@ -4,7 +4,7 @@
 
 import { createClient, createAdminClient } from "@/utils/supabase/server";
 import { AccessToken, LiveKitAPI } from "livekit-server-sdk";
-
+const ACTIVE_STATUSES = ["pending", "dispatched", "responding"];
 type EmergencyData = {
   id: number;
   status: string;
@@ -78,16 +78,14 @@ export async function createEmergencyRequest(
       return { success: false, error: "Resident record not found." };
     }
 
-    // Reuse any existing non-resolved emergency so the resident rejoins instead of creating duplicates
     const { data: existingReq } = await supabase
       .from("tbl_emergency_req")
       .select("id, status")
       .eq("resident_id", resident.id)
-      .neq("status", "resolved")
+      .in("status", ACTIVE_STATUSES)
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle();
-
     let emergencyData: EmergencyData = existingReq;
     const isNewRequest = !existingReq;
 
@@ -141,7 +139,6 @@ export async function createEmergencyRequest(
     };
   }
 }
-const ACTIVE_STATUSES = ["pending", "dispatched", "responding"];
 export async function getActiveEmergencyCall() {
   try {
     const supabase = await createClient();
