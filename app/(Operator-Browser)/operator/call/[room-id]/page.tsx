@@ -39,7 +39,6 @@ import {
   Radio,
   ShieldAlert,
   Users,
-  Camera,
 } from "lucide-react";
 import { CATEGORY_CONFIG, toCategoryKey } from "./call-configs";
 
@@ -53,6 +52,17 @@ const CallMap = dynamic(() => import("@/components/call/call-map"), {
   ),
 });
 
+// "just now" style label, e.g. "42 seconds ago", "3 minutes ago"
+function formatAgo(iso: string, nowMs: number) {
+  const diff = Math.max(0, Math.floor((nowMs - new Date(iso).getTime()) / 1000));
+  if (diff < 60) return `${diff} second${diff === 1 ? "" : "s"} ago`;
+  const mins = Math.floor(diff / 60);
+  if (mins < 60) return `${mins} minute${mins === 1 ? "" : "s"} ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs} hour${hrs === 1 ? "" : "s"} ago`;
+  return new Date(iso).toLocaleString("en-PH");
+}
+
 // Responder branch tag colors. Branch comes from tbl_responder.branch.
 const BRANCH_STYLE: Record<string, string> = {
   BFP: "border-red-200 bg-red-50 text-red-600",
@@ -62,6 +72,13 @@ const BRANCH_STYLE: Record<string, string> = {
 
 const branchClass = (branch: string | null) =>
   BRANCH_STYLE[branch ?? ""] ?? "border-slate-200 bg-slate-50 text-slate-600";
+
+// "on-standby" -> "On standby". Shows the raw status if the enum changes.
+const formatStatus = (status: string | null | undefined) => {
+  if (!status) return "—";
+  const spaced = status.replace(/[-_]/g, " ");
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+};
 
 type BusyAction = "notify" | "false" | "leave" | null;
 type Tab = "overview" | "general" | "medical";
@@ -194,6 +211,8 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
 
   const category = summary ? CATEGORY_CONFIG[toCategoryKey(summary.category)] : null;
   const caller = summary?.caller ?? null;
+  const medical = summary?.medical ?? null;
+  const warnings = summary?.warnings ?? [];
 
   useEffect(() => {
     if (!presenceChannel || !roomConnected) return;
@@ -494,11 +513,46 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
 
               {tab === "overview" && (
                 <div className="mt-4 space-y-3 text-sm">
-                  <Field label="Name" value={caller?.name ?? "Loading…"} />
+                  <Field label="Status" value={summary ? formatStatus(summary.status) : "Loading…"} />
                   <Field
-                    label="Age"
-                    value={caller?.age != null ? `${caller.age} years old` : "—"}
+                    label="Pinned"
+                    value={summary ? (summary.isPinned ? "Yes" : "No") : "—"}
+                    valueClass={summary?.isPinned ? "text-orange-600" : "text-slate-500"}
                   />
+                  <Field
+                    label="Location"
+                    value={
+                      summary
+                        ? summary.isPinned
+                          ? "Pinned by resident"
+                          : "Resident's live location"
+                        : "—"
+                    }
+                  />
+                   {summary?.createdAt && (
+                    <Field
+                      label="Reported"
+                      value={`${formatAgo(summary.createdAt, Date.now())} (${new Date(
+                        summary.createdAt
+                      ).toLocaleTimeString("en-PH")})`}
+                    />
+                  )}
+
+                  <div className="border-t border-slate-100 pt-3">
+                    <p className="mb-2 text-xs text-slate-400">Resident's description:</p>
+                    <p className="whitespace-pre-wrap text-slate-700">
+                      {summary
+                        ? summary.residentDescription?.trim() || "No description provided."
+                        : "Loading…"}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {tab === "general" && (
+                <div className="mt-4 space-y-3 text-sm">
+                  <Field label="Name" value={caller?.name ?? "Loading…"} />
+                  <Field label="Age" value={caller?.age != null ? `${caller.age} years old` : "—"} />
                   <Field label="Phone" value={caller?.phone ?? "—"} />
                   <div className="border-t border-slate-100 pt-3" />
                   <Field
@@ -516,53 +570,50 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
                 </div>
               )}
 
-              {tab === "general" && (
-                <p className="mt-4 text-sm text-slate-500">General information will appear here.</p>
-              )}
               {tab === "medical" && (
-                <p className="mt-4 text-sm text-slate-500">Medical history will appear here.</p>
-              )}
-            </section>
+                <div className="mt-4 text-sm">
+                  {summary ? (
+                    medical ? (
+                      <div className="space-y-3">
+                        <Field
+                          label="Has history"
+                          value={medical.hasHistory ? "Yes" : "No"}
+                          valueClass={medical.hasHistory ? "text-amber-700" : "text-slate-500"}
+                        />
 
-            {/* Resident's report */}
-            <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-              <p className="mb-3 text-xs font-semibold text-slate-600">Resident report</p>
+                        {medical.hasHistory && medical.description?.trim() && (
+                          <p className="whitespace-pre-wrap text-slate-700">
+                            {medical.description.trim()}
+                          </p>
+                        )}
 
-              {summary ? (
-                <div className="space-y-3 text-sm">
-                  <p className="whitespace-pre-wrap text-slate-700">
-                    {summary.residentDescription?.trim() || "No description provided."}
-                  </p>
-
-                  {summary.photoUrl ? (
-                    <a href={summary.photoUrl} target="_blank" rel="noreferrer" className="block">
-                      <img
-                        src={summary.photoUrl}
-                        alt="Litrato ng emergency"
-                        className="max-h-64 w-full rounded-xl bg-slate-100 object-contain"
-                      />
-                    </a>
+                        {(medical.emergencyPerson || medical.emergencyContactNumber) && (
+                          <div className="space-y-3 border-t border-slate-100 pt-3">
+                            {medical.emergencyPerson && (
+                              <Field label="Emergency contact" value={medical.emergencyPerson} />
+                            )}
+                            {medical.emergencyContactNumber && (
+                              <Field label="Contact number" value={medical.emergencyContactNumber} />
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-slate-400">No medical record on file.</p>
+                    )
                   ) : (
-                    <p className="flex items-center gap-2 text-xs text-slate-400">
-                      <Camera className="h-3.5 w-3.5" />
-                      No photo attached.
-                    </p>
+                    <p className="text-xs text-slate-400">Loading…</p>
                   )}
-
-                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-400">
-                    {summary.createdAt && (
-                      <span>
-                        Reported {new Date(summary.createdAt).toLocaleString("en-PH")}
-                      </span>
-                    )}
-                    <span>
-                      Location:{" "}
-                      {summary.isPinned ? "Pinned by resident" : "Resident's live location"}
-                    </span>
-                  </div>
                 </div>
-              ) : (
-                <p className="text-xs text-slate-400">Loading report…</p>
+              )}
+
+              {(tab === "general" || tab === "medical") && warnings.length > 0 && (
+                <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+                  <p className="mb-1 font-semibold">Some details could not be loaded:</p>
+                  {warnings.map((w) => (
+                    <p key={w}>{w}</p>
+                  ))}
+                </div>
               )}
             </section>
 

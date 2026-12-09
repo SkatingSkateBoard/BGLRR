@@ -7,9 +7,9 @@ export type Point = { lat: number; lng: number };
 export type OperatorCallSummary = {
   requestId: number;
   category: string;
+  status: string | null;
   createdAt: string | null;
   residentDescription: string | null;
-  photoUrl: string | null;
   isPinned: boolean;
   reporter: Point | null; // resident GPS at report time
   pinned: Point | null; // set only when isPinned is true
@@ -22,6 +22,13 @@ export type OperatorCallSummary = {
     hasPermanentAddress: boolean | null;
     currentAddress: string | null;
   } | null;
+  medical: {
+    hasHistory: boolean;
+    description: string | null;
+    emergencyPerson: string | null;
+    emergencyContactNumber: string | null;
+  } | null;
+  warnings: string[]; // queries that failed, shown on the page for debugging
 };
 
 type Result =
@@ -47,11 +54,12 @@ export async function getOperatorCallSummary(requestId: number): Promise<Result>
     if (userError || !user) return { success: false, error: "Not authenticated." };
 
     const admin = await createAdminClient();
+    const warnings: string[] = [];
 
     const { data: req, error: reqError } = await admin
       .from("tbl_emergency_req")
       .select(
-        "id, category, created_at, resident_description, photo_emergency, resident_id, responder_id, isPinned, initial_latitude, initial_longitude, pinned_latitude, pinned_longitude"
+        "id, category, status, created_at, resident_description, resident_id, responder_id, isPinned, initial_latitude, initial_longitude, pinned_latitude, pinned_longitude"
       )
       .eq("id", requestId)
       .single();
@@ -60,19 +68,31 @@ export async function getOperatorCallSummary(requestId: number): Promise<Result>
       return { success: false, error: reqError?.message ?? "Emergency not found." };
     }
 
-    const { data: resident } = await admin
+    const { data: resident, error: residentError } = await admin
       .from("tbl_resident")
       .select("first_name, middle_name, last_name, suffix, age, phone_number")
       .eq("id", req.resident_id)
       .maybeSingle();
+    if (residentError) warnings.push(`Resident: ${residentError.message}`);
+    else if (!resident) warnings.push(`No resident row found for id ${req.resident_id}.`);
 
-    const { data: address } = await admin
+    const { data: address, error: addressError } = await admin
       .from("address_info")
       .select("current_address, has_permanent_address")
       .eq("resident_id", req.resident_id)
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle();
+    if (addressError) warnings.push(`Address: ${addressError.message}`);
+
+    const { data: medical, error: medicalError } = await admin
+      .from("medical_info")
+      .select("has_history, medical_description, emergency_person, emergency_contact_number")
+      .eq("resident_id", req.resident_id)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (medicalError) warnings.push(`Medical: ${medicalError.message}`);
 
     let responder: {
       first_name: string | null;
@@ -82,20 +102,13 @@ export async function getOperatorCallSummary(requestId: number): Promise<Result>
     } | null = null;
 
     if (req.responder_id != null) {
-      const { data } = await admin
+      const { data, error: responderError } = await admin
         .from("tbl_responder")
         .select("first_name, middle_name, surname, branch")
         .eq("id", req.responder_id)
         .maybeSingle();
+      if (responderError) warnings.push(`Responder: ${responderError.message}`);
       responder = data;
-    }
-
-    let photoUrl: string | null = null;
-    if (req.photo_emergency) {
-      const { data: signed } = await admin.storage
-        .from("emergency-photos")
-        .createSignedUrl(req.photo_emergency, 60 * 60);
-      photoUrl = signed?.signedUrl ?? null;
     }
 
     const reporter =
@@ -103,14 +116,16 @@ export async function getOperatorCallSummary(requestId: number): Promise<Result>
         ? { lat: Number(req.initial_latitude), lng: Number(req.initial_longitude) }
         : null;
 
-    const pinned =
+    const pinnedPoint =
       req.isPinned && req.pinned_latitude != null && req.pinned_longitude != null
         ? { lat: Number(req.pinned_latitude), lng: Number(req.pinned_longitude) }
         : null;
 
     const caller = resident
       ? {
-          name: joinName(resident.first_name, resident.middle_name, resident.last_name, resident.suffix) || "Unknown",
+          name:
+            joinName(resident.first_name, resident.middle_name, resident.last_name, resident.suffix) ||
+            "Unknown",
           age: resident.age ?? null,
           phone: resident.phone_number ?? null,
           hasPermanentAddress: address?.has_permanent_address ?? null,
@@ -118,17 +133,19 @@ export async function getOperatorCallSummary(requestId: number): Promise<Result>
         }
       : null;
 
+    if (warnings.length) console.warn("getOperatorCallSummary warnings:", warnings);
+
     return {
       success: true,
       data: {
         requestId: req.id,
         category: req.category,
+        status: req.status ?? null,
         createdAt: req.created_at,
         residentDescription: req.resident_description,
-        photoUrl,
         isPinned: !!req.isPinned,
         reporter,
-        pinned,
+        pinned: pinnedPoint,
         claimed: req.responder_id != null,
         responder: responder
           ? {
@@ -137,6 +154,15 @@ export async function getOperatorCallSummary(requestId: number): Promise<Result>
             }
           : null,
         caller,
+        medical: medical
+          ? {
+              hasHistory: !!medical.has_history,
+              description: medical.medical_description ?? null,
+              emergencyPerson: medical.emergency_person ?? null,
+              emergencyContactNumber: medical.emergency_contact_number ?? null,
+            }
+          : null,
+        warnings,
       },
     };
   } catch (err: any) {
