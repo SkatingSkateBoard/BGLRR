@@ -23,7 +23,7 @@ type Fix = { lat: number; lng: number };
 type Handler = (payload: any) => void;
 
 // One channel per topic per device, shared by every hook instance on this device.
-type SharedEntry = {
+export type SharedEntry = {
   topic: string;
   presenceKey: string;
   channel: RealtimeChannel;
@@ -46,7 +46,7 @@ const EVENTS = ['resident_location', 'responder_location', 'hello'];
 
 const log = (...args: unknown[]) => console.log('[tracking]', ...args);
 
-function addHandler(entry: SharedEntry, event: string, fn: Handler) {
+export function addHandler(entry: SharedEntry, event: string, fn: Handler) {
   let set = entry.handlers.get(event);
   if (!set) {
     set = new Set();
@@ -55,7 +55,7 @@ function addHandler(entry: SharedEntry, event: string, fn: Handler) {
   set.add(fn);
 }
 
-function removeHandler(entry: SharedEntry, event: string, fn: Handler) {
+export function removeHandler(entry: SharedEntry, event: string, fn: Handler) {
   entry.handlers.get(event)?.delete(fn);
 }
 
@@ -128,7 +128,7 @@ function reconnectNow(supabase: SupabaseClient, entry: SharedEntry) {
   scheduleReconnect(supabase, entry, 0);
 }
 
-function acquireChannel(supabase: SupabaseClient, topic: string, instanceId: string): SharedEntry {
+export function acquireChannel(supabase: SupabaseClient, topic: string, instanceId: string): SharedEntry {
   const existing = shared.get(topic);
   if (existing && !existing.disposed) {
     if (existing.disposeTimer) {
@@ -161,7 +161,7 @@ function acquireChannel(supabase: SupabaseClient, topic: string, instanceId: str
   return entry;
 }
 
-function releaseChannel(supabase: SupabaseClient, entry: SharedEntry, instanceId: string) {
+export function releaseChannel(supabase: SupabaseClient, entry: SharedEntry, instanceId: string) {
   entry.refs -= 1;
   log(`release ${entry.topic} refs=${entry.refs} instance=${instanceId}`);
   if (entry.refs > 0 || entry.disposeTimer) return;

@@ -7,7 +7,8 @@ import 'leaflet/dist/leaflet.css';
 import { MapContainer, Marker, Polyline, TileLayer, useMap, useMapEvents } from 'react-leaflet';
 
 type LatLng = { lat: number; lng: number };
-type PinKey = 'resident' | 'responder';
+// 'operator' is the "you are here" pin. Only the operator's screen passes it.
+type PinKey = 'resident' | 'responder' | 'operator';
 type Pin = { key: PinKey; lat: number; lng: number };
 type EdgePin = Pin & { x: number; y: number };
 
@@ -25,10 +26,11 @@ const makeIcon = (color: string, label: string) =>
 const PIN_STYLE: Record<PinKey, { color: string; label: string; icon: ReturnType<typeof makeIcon> }> = {
   resident: { color: '#dc2626', label: 'R', icon: makeIcon('#dc2626', 'R') },
   responder: { color: '#059669', label: 'RSP', icon: makeIcon('#059669', 'RSP') },
+  operator: { color: '#7c3aed', label: 'YOU', icon: makeIcon('#7c3aed', 'YOU') },
 };
 
 /**
- * Fits the map to the pins when a new pin appears (1 → 2). Plain position
+ * Fits the map to the pins when a new pin appears (count grows). Plain position
  * updates don't refit, so panning isn't interrupted.
  */
 function FitOnce({ points }: { points: [number, number][] }) {
@@ -140,11 +142,13 @@ function EdgePins({ pins }: { pins: Pin[] }) {
 export default function CallMap({
   resident,
   responder,
+  operator,
   route,
   routeKey,
 }: {
   resident: LatLng | null;
   responder: LatLng | null;
+  operator?: LatLng | null;
   route?: [number, number][] | null;
   routeKey?: unknown;
 }) {
@@ -152,8 +156,9 @@ export default function CallMap({
     const list: Pin[] = [];
     if (resident) list.push({ key: 'resident', lat: resident.lat, lng: resident.lng });
     if (responder) list.push({ key: 'responder', lat: responder.lat, lng: responder.lng });
+    if (operator) list.push({ key: 'operator', lat: operator.lat, lng: operator.lng });
     return list;
-  }, [resident, responder]);
+  }, [resident, responder, operator]);
 
   const points = useMemo(() => pins.map((p) => [p.lat, p.lng] as [number, number]), [pins]);
   const start: [number, number] = points[0] ?? [0, 0];
