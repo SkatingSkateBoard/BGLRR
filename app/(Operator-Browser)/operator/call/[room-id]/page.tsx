@@ -317,14 +317,13 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
     p.identity?.startsWith("Resident-")
   );
 
-  const participantNames = participants
+   const participantNames = participants
     .map((p) =>
       p.identity?.startsWith("Resident-")
         ? "Resident " + (p.identity.split("-").at(1) ?? "")
         : p.identity
     )
     .join(", ");
-
   // ---- Actions --------------------------------------------------------------
   const toggleMute = async () => {
     await localParticipant.setMicrophoneEnabled(isMuted);
