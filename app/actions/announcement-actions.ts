@@ -56,7 +56,7 @@ export async function getAnnouncementsAction(): Promise<AnnouncementRow[]> {
   const { data, error } = await supabase
     .from("tbl_announcement")
     .select("id, title, description, isScheduled, isPushed, scheduled_at, created_at")
-    .eq("isScheduled", false) 
+    .eq("isPushed", false) 
     .order("created_at", { ascending: false });
 
   if (error) {
