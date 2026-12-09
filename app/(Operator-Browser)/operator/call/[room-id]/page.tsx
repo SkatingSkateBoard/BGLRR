@@ -138,6 +138,7 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
   const [notified, setNotified] = useState(false);
   const [tab, setTab] = useState<Tab>("overview");
   const { start, stopSession, finalize, clear } = useCallRecorder(room, requestId);
+  const [confirmFalse, setConfirmFalse] = useState(false);
 
   // ---- Shared call presence -------------------------------------------------
   const [supabase] = useState(() => createClient());
@@ -382,31 +383,31 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
     }
   };
 
-  const handleFalseAlarm = async () => {
-    if (busy) return;
-    if (
-      !window.confirm(
-        "Mark this call as a prank / false alarm? This deletes the request and its recording."
-      )
-    )
-      return;
-    setBusy("false");
-    setError(null);
+ const requestFalseAlarm = () => {
+  if (busy) return;
+  setConfirmFalse(true);
+};
+
+const handleFalseAlarm = async () => {
+  if (busy) return;
+  setConfirmFalse(false);
+  setBusy("false");
+  setError(null);
+  try {
+    await stopSession();
+    await discardFalseAlarm(requestId, null);
+    await clear().catch((e) => console.error("Local cleanup failed:", e));
     try {
-      await stopSession();
-      await discardFalseAlarm(requestId, null);
-      await clear().catch((e) => console.error("Local cleanup failed:", e));
-      try {
-        localStorage.removeItem(notesKey);
-      } catch {}
-      await room.disconnect();
-    } catch (err) {
-      console.error("False alarm failed:", err);
-      setError("Could not mark this as a false alarm. Please try again.");
-      setBusy(null);
-      start();
-    }
-  };
+      localStorage.removeItem(notesKey);
+    } catch {}
+    await room.disconnect();
+  } catch (err) {
+    console.error("False alarm failed:", err);
+    setError("Could not mark this as a false alarm. Please try again.");
+    setBusy(null);
+    start();
+  }
+};
 
   const tabs: { key: Tab; label: string }[] = [
     { key: "overview", label: "Overview" },
@@ -737,7 +738,7 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
 
               <div className="grid gap-3 sm:grid-cols-2">
                 <button
-                  onClick={handleFalseAlarm}
+                  onClick={requestFalseAlarm}
                   disabled={!!busy || notified}
                   className="flex items-center justify-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-700 transition-colors hover:bg-red-100 disabled:opacity-50"
                 >
@@ -770,7 +771,14 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
             </section>
           </div>
         </div>
+        
       </main>
+      {confirmFalse && (
+        <ConfirmModal
+          onCancel={() => setConfirmFalse(false)}
+          onConfirm={handleFalseAlarm}
+        />
+        )}
     </div>
   );
 }
@@ -788,6 +796,68 @@ function Field({
     <div className="flex items-baseline gap-3">
       <span className="w-36 shrink-0 text-xs text-slate-400">{label}:</span>
       <span className={"font-medium " + valueClass}>{value}</span>
+    </div>
+  );
+}
+
+function ConfirmModal({
+  onCancel,
+  onConfirm,
+}: {
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onCancel();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onCancel]);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[2px]"
+      onClick={onCancel}
+      role="presentation"
+    >
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="false-alarm-title"
+        aria-describedby="false-alarm-desc"
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 shadow-xl"
+      >
+        <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-red-50 text-red-600">
+          <AlertTriangle className="h-6 w-6" />
+        </div>
+
+        <h2 id="false-alarm-title" className="text-base font-bold text-slate-900">
+          Mark as false alarm?
+        </h2>
+        <p id="false-alarm-desc" className="mt-2 text-sm leading-relaxed text-slate-600">
+          This deletes the request and its recording. This action can't be undone.
+        </p>
+
+        <div className="mt-6 grid gap-3 sm:grid-cols-2">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-100"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={onConfirm}
+            className="flex items-center justify-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-red-700"
+          >
+            <Trash2 className="h-4 w-4" />
+            Yes, mark it
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
