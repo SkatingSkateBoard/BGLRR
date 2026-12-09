@@ -836,7 +836,7 @@ function ConfirmModal({
           Mark as false alarm?
         </h2>
         <p id="false-alarm-desc" className="mt-2 text-sm leading-relaxed text-slate-600">
-          This deletes the request and its recording. This action can't be undone.
+          This marks the request as cancelled and delete its recording. This action can't be undone.
         </p>
 
         <div className="mt-6 grid gap-3 sm:grid-cols-2">
