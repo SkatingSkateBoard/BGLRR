@@ -71,7 +71,7 @@ export const TZ = "Asia/Manila";
 export const isCancelled = (r: EmergencyResultRow) => r.tbl_emergency_req?.status === "cancelled";
 
 export const recordDate = (r: EmergencyResultRow) =>
-  (isCancelled(r) ? r.tbl_emergency_req?.updated_at : r.resolved_at) ?? null;
+  (isCancelled(r) ? r.cancelled_at : r.resolved_at) ?? null;
 
 const joinName = (...parts: (string | null | undefined)[]) =>
   parts.filter(Boolean).join(" ") || "—";

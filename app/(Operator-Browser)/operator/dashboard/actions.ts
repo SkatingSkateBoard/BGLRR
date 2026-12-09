@@ -73,7 +73,10 @@ export async function acceptEmergencyRequest(requestId: number) {
 
     // 4. Generate unique identification variables for the incoming LiveKit room session
     const roomName = `emergency-${requestId}`;
-    const participantName = `Operator-${operator.username}`; 
+      const rawName = String(operator.username ?? operator.id);
+    const participantName = rawName.startsWith("Operator-")
+      ? rawName
+      : `Operator-${rawName}`; 
 
     const apiKey = process.env.LIVEKIT_API_KEY;
     const apiSecret = process.env.LIVEKIT_API_SECRET;
