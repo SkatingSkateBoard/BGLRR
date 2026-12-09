@@ -5,7 +5,7 @@ const formatDate = (isoString: string) =>
   new Date(isoString).toLocaleString("en-PH", {
     timeZone: "Asia/Manila",
     day: "2-digit",
-    month: "short",
+    month: "2-digit",
     year: "numeric",
     hour: "2-digit",
     minute: "2-digit",
@@ -68,14 +68,18 @@ export function AnnouncementItem({
         if (!isEditing && (e.key === "Enter" || e.key === " ")) onSelect(id);
       }}
       className={`${announcementListClass} ${isSelected ? announcementListActiveClass : ""} ${
-        isEditing && !isBeingEdited ? "opacity-50 pointer-events-none select-none" : ""
+        isEditing && !isBeingEdited
+          ? "opacity-50 pointer-events-none select-none"
+          : ""
       }`}
     >
       <p>{formatDate(announcement.created_at)}</p>
       <p>{formatDate(announcement.scheduled_at)}</p>
       <p className="truncate">{announcement.title}</p>
       <p className="truncate text-gray-400">{announcement.description}</p>
-      <div className={`${judgementButtonClass} ${isSelected ? "" : "invisible"}`}>
+      <div
+        className={`${judgementButtonClass} ${isSelected ? "" : "invisible"}`}
+      >
         <button
           type="button"
           onClick={(e) => {
@@ -84,7 +88,11 @@ export function AnnouncementItem({
           }}
           className={editButtonClass}
         >
-          <DynamicIcon name="pencil-line" className="text-indigo-700 py-1" strokeWidth={2.2} />
+          <DynamicIcon
+            name="pencil-line"
+            className="text-indigo-700 py-1"
+            strokeWidth={2.2}
+          />
         </button>
         <button
           type="button"
@@ -94,7 +102,11 @@ export function AnnouncementItem({
           }}
           className={deleteButtonClass}
         >
-          <DynamicIcon name="trash" className="text-red-50 py-1" strokeWidth={2.2} />
+          <DynamicIcon
+            name="trash"
+            className="text-red-50 py-1"
+            strokeWidth={2.2}
+          />
         </button>
       </div>
     </div>

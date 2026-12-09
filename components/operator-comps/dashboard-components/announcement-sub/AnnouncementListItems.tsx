@@ -40,7 +40,10 @@ export function AnnouncementListItems({
   }, [onFitChange]);
 
   return (
-    <div ref={containerRef} className="flex flex-col w-full h-full overflow-y-auto">
+    <div
+      ref={containerRef}
+      className={`flex flex-col w-[calc(100%+47px)] -ml-[30px] pl-[27px] pr-5 divide-y divide-gray-200 overflow-y-scroll overflow-x-hidden min-h-0 flex-1`}
+    >
       {items.map((item) => (
         <AnnouncementItem
           key={item.id}
