@@ -57,24 +57,25 @@ async function getAuthenticatedResident(): Promise<ResidentAuth> {
 /**
  * Fetches only RESOLVED emergency reports belonging to the current resident,
  * ordered newest first.
- */
-export async function getResidentEmergencyHistoryAction(): Promise<EmergencyHistoryItem[]> {
-  const auth = await getAuthenticatedResident();
-  if (!auth.ok) {
-    console.error("Emergency history auth error:", auth.error);
-    return [];
-  }
+ */export async function getResidentEmergencyHistoryAction(): Promise<EmergencyHistoryItem[]> {
+  const supabase = await createClient();
 
-  const { supabase, residentId } = auth;
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return [];
 
-  // Query the parent request table to get both Resolved and Cancelled emergencies
+  const { data: resident } = await supabase
+    .from("tbl_resident")
+    .select("id")
+    .eq("user_id", user.id)
+    .single();
+  if (!resident) return [];
+
   const { data, error } = await supabase
-    .from("tbl_emergency_req") // <-- Verify exact parent table name
+    .from("tbl_emergency_req")
     .select(`
       id,
       category,
       status,
-      cancel_reason,
       created_at,
       updated_at,
       tbl_emergency_result (
@@ -84,7 +85,7 @@ export async function getResidentEmergencyHistoryAction(): Promise<EmergencyHist
         responder_notes
       )
     `)
-    .eq("resident_id", residentId)
+    .eq("resident_id", resident.id)
     .in("status", ["resolved", "cancelled"])
     .order("created_at", { ascending: false });
 
@@ -93,22 +94,22 @@ export async function getResidentEmergencyHistoryAction(): Promise<EmergencyHist
     return [];
   }
 
-  return (data ?? []).map((row: any) => {
-    const isCancelled = row.status?.toLowerCase() === "cancelled";
-    // Handle whether Supabase returns the joined relation as an object or single-item array
+  return (data ?? []).map((row) => {
     const result = Array.isArray(row.tbl_emergency_result)
       ? row.tbl_emergency_result[0]
       : row.tbl_emergency_result;
+    const isCancelled = row.status === "cancelled";
 
     return {
-      id: `EMG-${row.id}`,
-      category: row.category ?? "Emergency Report",
-      status: isCancelled ? "Cancelled" : "Resolved",
-      // Show cancellation reason if cancelled; otherwise show result summary/notes
+      id: row.id,
+      category: row.category,
+      status: row.status,
       detail: isCancelled
-        ? row.cancel_reason ?? "Cancelled with no reason provided."
-        : result?.summary ?? result?.responder_notes ?? result?.operator_notes ?? "Emergency resolved.",
-      date: formatManilaDate(result?.resolved_at ?? row.updated_at ?? row.created_at),
+        ? result?.operator_notes ?? result?.summary ?? "No reason recorded."
+        : result?.summary ?? "No summary available.",
+      date: formatManilaDate(
+        (isCancelled ? row.updated_at : result?.resolved_at) ?? row.created_at
+      ),
     };
   });
 }
