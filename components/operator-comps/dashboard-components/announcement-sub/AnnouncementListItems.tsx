@@ -75,12 +75,12 @@ export function AnnouncementListItems({
     return () => observer.disconnect();
   }, [hasRows]);
 
+  const listAnnouncementClass = `
+    flex flex-col w-[calc(100%+47px)] -ml-[30px] pl-[27px] pr-5 divide-y divide-gray-200 ${isEditing ? "overflow-hidden" : "overflow-y-scroll"} min-h-0 flex-1
+  `;
+
   return (
-    <div
-      ref={listRef}
-      onWheel={handleWheel}
-      className={`flex flex-col w-[calc(100%+47px)] -ml-[30px] pl-[27px] pr-5 divide-y divide-gray-200 overflow-y-scroll overflow-x-hidden min-h-0 flex-1`}
-    >
+    <div ref={listRef} onWheel={handleWheel} className={listAnnouncementClass}>
       {items.map((item) => (
         <AnnouncementItem
           key={item.id}

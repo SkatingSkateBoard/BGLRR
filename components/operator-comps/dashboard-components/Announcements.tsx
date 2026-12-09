@@ -94,7 +94,8 @@ const formatDate = (isoString: string) =>
     minute: "2-digit",
   });
 
-const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err));
+const errorMessage = (err: unknown) =>
+  err instanceof Error ? err.message : String(err);
 
 export function AnnouncementsScreen() {
   // Fit count is reported by the list, the same as before.
@@ -136,13 +137,17 @@ export function AnnouncementsScreen() {
     .filter((a) => (activeTab === "Published" ? a.isPushed : !a.isPushed))
     .filter((a) => !query || a.title.toLowerCase().includes(query))
     .sort((a, b) => {
-      const diff = new Date(a.scheduled_at).getTime() - new Date(b.scheduled_at).getTime();
+      const diff =
+        new Date(a.scheduled_at).getTime() - new Date(b.scheduled_at).getTime();
       return sortOrder === "Oldest" ? diff : -diff;
     });
 
   const totalPages = Math.max(1, Math.ceil(filteredRows.length / itemsPerPage));
   const currentPage = Math.min(page, totalPages);
-  const pageItems = filteredRows.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
+  const pageItems = filteredRows.slice(
+    (currentPage - 1) * itemsPerPage,
+    currentPage * itemsPerPage,
+  );
 
   const turnPage = (direction: 1 | -1) =>
     setPage((p) => Math.min(totalPages, Math.max(1, p + direction)));
@@ -156,7 +161,9 @@ export function AnnouncementsScreen() {
         .then((rows) => {
           if (active) setAnnouncements(rows);
         })
-        .catch((err) => console.error("Failed to load announcements:", errorMessage(err)))
+        .catch((err) =>
+          console.error("Failed to load announcements:", errorMessage(err)),
+        )
         .finally(() => {
           if (active) setIsLoading(false);
         });
@@ -180,6 +187,11 @@ export function AnnouncementsScreen() {
   };
 
   const handleStartEdit = (id: number) => {
+    if (editingId === id) {
+      resetForm(); // second press on the same row: stop editing
+      return;
+    }
+
     const item = announcements.find((a) => a.id === id);
     if (!item) return;
 
@@ -204,7 +216,11 @@ export function AnnouncementsScreen() {
       alert("Title and description are required.");
       return;
     }
-    if (!isLocked && releaseMode === "scheduled" && Number.isNaN(new Date(scheduledDateTime).getTime())) {
+    if (
+      !isLocked &&
+      releaseMode === "scheduled" &&
+      Number.isNaN(new Date(scheduledDateTime).getTime())
+    ) {
       alert("Pick a release date and time.");
       return;
     }
@@ -212,7 +228,10 @@ export function AnnouncementsScreen() {
     // Convert the picker value to UTC once, here. Immediate posts use the current time.
     const schedule =
       releaseMode === "scheduled"
-        ? { isScheduled: true, scheduledAt: new Date(scheduledDateTime).toISOString() }
+        ? {
+            isScheduled: true,
+            scheduledAt: new Date(scheduledDateTime).toISOString(),
+          }
         : { isScheduled: false, scheduledAt: new Date().toISOString() };
 
     setIsSubmitting(true);
@@ -225,7 +244,9 @@ export function AnnouncementsScreen() {
           description: trimmedDescription,
           ...(isLocked ? {} : schedule),
         });
-        setAnnouncements((prev) => prev.map((item) => (item.id === editingId ? updated : item)));
+        setAnnouncements((prev) =>
+          prev.map((item) => (item.id === editingId ? updated : item)),
+        );
         resetForm();
       } else {
         const created = await createAnnouncementAction({
@@ -261,9 +282,17 @@ export function AnnouncementsScreen() {
 
   return (
     <div className={mainScreenClass}>
-      <div className={`${screenContentClass} grid-rows-[0fr_auto_minmax(0,1fr)]!`}>
-        <div className={`${screenContentWindowClass} flex-row items-center gap-2`}>
-          <DynamicIcon name="info" className="text-gray-400 p-1" strokeWidth={2.2} />
+      <div
+        className={`${screenContentClass} grid-rows-[0fr_auto_minmax(0,1fr)]!`}
+      >
+        <div
+          className={`${screenContentWindowClass} flex-row items-center gap-2`}
+        >
+          <DynamicIcon
+            name="info"
+            className="text-gray-400 p-1"
+            strokeWidth={2.2}
+          />
           <p className="text-gray-400">
             Create an announcement for emergencies, reminders, events, etc.
           </p>
@@ -298,10 +327,15 @@ export function AnnouncementsScreen() {
             );
           })}
 
-          <div className={`${filterPageLabelClass} ml-auto w-auto h-full gap-2 relative`}>
+          <div
+            className={`${filterPageLabelClass} ml-auto w-auto h-full gap-2 relative`}
+          >
             {showSortWindow && (
               <>
-                <div className="fixed inset-0 z-40" onClick={() => setShowSortWindow(false)} />
+                <div
+                  className="fixed inset-0 z-40"
+                  onClick={() => setShowSortWindow(false)}
+                />
                 <div className={filterFloatingWindowClass}>
                   <p className="font-bold">Sort by</p>
                   <div>
@@ -315,7 +349,9 @@ export function AnnouncementsScreen() {
                           setPage(1);
                         }}
                         className={`${filterFloatingWindowButtonClass} ${
-                          sortOrder === option ? filterFloatingWindowButtonActiveClass : ""
+                          sortOrder === option
+                            ? filterFloatingWindowButtonActiveClass
+                            : ""
                         }`}
                       >
                         {option}
@@ -340,7 +376,9 @@ export function AnnouncementsScreen() {
           </div>
         </div>
 
-        <div className={`${screenContentClass} grid-rows-[minmax(0,0.70fr)_minmax(0,1fr)]! gap-4`}>
+        <div
+          className={`${screenContentClass} grid-rows-[minmax(0,0.70fr)_minmax(0,1fr)]! gap-4`}
+        >
           <div className={`${screenContentWindowClass} flex flex-1 min-h-0`}>
             <div
               className={`${catergoryHeaderLabelsClass} items-start grid-cols-[0.8fr_0.8fr_1fr_2fr_1fr] ${
@@ -351,21 +389,26 @@ export function AnnouncementsScreen() {
               <p>Release Date</p>
               <p>Title</p>
               <p>Description</p>
-              <p>Actions</p>
             </div>
 
             {isLoading ? (
-              <p className="p-6 text-center text-sm text-gray-400">Loading announcements...</p>
+              <p className="p-6 text-center text-sm text-gray-400">
+                Loading announcements...
+              </p>
             ) : pageItems.length === 0 ? (
               <p className="p-6 text-center text-sm text-gray-400">
-                {query ? "No announcements match your search." : `No ${activeTab.toLowerCase()} announcements yet.`}
+                {query
+                  ? "No announcements match your search."
+                  : `No ${activeTab.toLowerCase()} announcements yet.`}
               </p>
             ) : (
               <AnnouncementListItems
                 items={pageItems}
                 page={currentPage}
                 onTurnPage={turnPage}
-                onFitChange={(n) => setFitCount((prev) => (prev === n ? prev : n))}
+                onFitChange={(n) =>
+                  setFitCount((prev) => (prev === n ? prev : n))
+                }
                 selectedId={selectedId}
                 onSelect={setSelectedId}
                 editingId={editingId}
@@ -378,7 +421,9 @@ export function AnnouncementsScreen() {
 
           <div
             className={`${screenContentWindowClass} flex flex-1 min-h-0 ${
-              isEditing ? "border-orange-200! bg-orange-50! transition-colors!" : ""
+              isEditing
+                ? "border-orange-200! bg-orange-50! transition-colors!"
+                : ""
             }`}
           >
             {isEditing ? (
@@ -388,7 +433,9 @@ export function AnnouncementsScreen() {
                 description={description}
                 onDescriptionChange={setDescription}
                 isLocked={isLocked}
-                lockedSentLabel={editingItem ? formatDate(editingItem.scheduled_at) : ""}
+                lockedSentLabel={
+                  editingItem ? formatDate(editingItem.scheduled_at) : ""
+                }
                 releaseMode={releaseMode}
                 onReleaseModeChange={setReleaseMode}
                 scheduledDateTime={scheduledDateTime}
