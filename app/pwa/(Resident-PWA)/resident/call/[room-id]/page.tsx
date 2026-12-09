@@ -19,6 +19,12 @@ import styles from "./page.module.css";
 const DASHBOARD = "/pwa/resident/dashboard";
 const SNAPSHOT_MS = 60000;
 
+// Statuses that end the call for the resident, with the message shown on the ended screen.
+const ENDED_MESSAGES: Record<string, string> = {
+  resolved: "This emergency has been resolved.",
+  cancelled: "This emergency was cancelled.",
+};
+
 interface PageProps {
   params: Promise<{ "room-id": string }>;
 }
@@ -50,6 +56,13 @@ export default function CallPage({ params }: PageProps) {
   const [autoJoin, setAutoJoin] = useState(false);
   const latestFixRef = useRef<LatLng | null>(null);
 
+  // Records a status and ends the call if the status is terminal.
+  const applyStatus = useCallback((next: string) => {
+    setStatus(next);
+    const message = ENDED_MESSAGES[next];
+    if (message) setEnded(message);
+  }, []);
+
   // Set by the report page right before it redirects here. Read once, then cleared,
   // so a refresh or a return to this route shows the join screen instead.
   useEffect(() => {
@@ -70,7 +83,8 @@ export default function CallPage({ params }: PageProps) {
     return { token: active.livekitToken, serverUrl };
   }, [roomId, serverUrl]);
 
-  // Load the current status once, so the join screen has it before any realtime update.
+  // Load the current status once. If it is already terminal, show the ended screen
+  // right away instead of the join screen.
   useEffect(() => {
     if (Number.isNaN(emergencyId)) return;
     supabase
@@ -79,11 +93,11 @@ export default function CallPage({ params }: PageProps) {
       .eq("id", emergencyId)
       .maybeSingle()
       .then(({ data }) => {
-        if (data?.status) setStatus(data.status);
+        if (data?.status) applyStatus(data.status);
       });
-  }, [supabase, emergencyId]);
+  }, [supabase, emergencyId, applyStatus]);
 
-  // Status changes end the call when resolved, and keep the join screen current otherwise.
+  // Status changes end the call when terminal, and keep the join screen current otherwise.
   useEffect(() => {
     if (Number.isNaN(emergencyId)) return;
     const channel = supabase
@@ -93,9 +107,7 @@ export default function CallPage({ params }: PageProps) {
         { event: "UPDATE", schema: "public", table: "tbl_emergency_req", filter: `id=eq.${emergencyId}` },
         (payload) => {
           const next = payload.new?.status as string | undefined;
-          if (!next) return;
-          setStatus(next);
-          if (next === "resolved") setEnded("This emergency has been resolved.");
+          if (next) applyStatus(next);
         }
       )
       .on(
@@ -108,7 +120,7 @@ export default function CallPage({ params }: PageProps) {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [supabase, emergencyId]);
+  }, [supabase, emergencyId, applyStatus]);
 
   // Durable snapshot only. Live location goes through Realtime in the shell.
   const saveSnapshot = useCallback(async () => {
