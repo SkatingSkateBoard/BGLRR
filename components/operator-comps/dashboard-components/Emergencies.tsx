@@ -1,27 +1,27 @@
-"use client"
+"use client";
 
-import * as React from "react"
-import { useTransition, useMemo, useCallback } from "react"
-import { useRouter } from "next/navigation"
-import dynamic from "next/dynamic"
-import { DynamicIcon } from "lucide-react/dynamic"
-import { createClient } from "@/utils/supabase/client"
-import { EmergencyListItems } from "./emergency-sub/EmergencyListItems"
-import { EmergencyDetails } from "./emergency-sub/EmergencyDetails"
+import * as React from "react";
+import { useTransition, useMemo, useCallback } from "react";
+import { useRouter } from "next/navigation";
+import dynamic from "next/dynamic";
+import { DynamicIcon } from "lucide-react/dynamic";
+import { createClient } from "@/utils/supabase/client";
+import { EmergencyListItems } from "./emergency-sub/EmergencyListItems";
+import { EmergencyDetails } from "./emergency-sub/EmergencyDetails";
 import {
   EmergencyRequest,
   EmergencyRow,
   TabId,
   toRow,
   useNow,
-} from "./emergency-sub/emergency-utils"
-import { acceptEmergencyRequest } from "@/app/(Operator-Browser)/operator/dashboard/actions"
+} from "./emergency-sub/emergency-utils";
+import { acceptEmergencyRequest } from "@/app/(Operator-Browser)/operator/dashboard/actions";
 import {
   getOperatorCallSummary,
   type OperatorCallSummary,
-} from "@/app/actions/operator-call-actions"
-import { useOperatorLocations } from "@/app/hooks/useOperatorLocation"
-import type { LatLng } from "@/app/hooks/useLiveLocation"
+} from "@/app/actions/operator-call-actions";
+import { useOperatorLocations } from "@/app/hooks/useOperatorLocation";
+import type { LatLng } from "@/app/hooks/useLiveLocation";
 
 // Leaflet needs `window`, so the map loads on the client only.
 const CallMap = dynamic(() => import("@/components/call/call-map"), {
@@ -31,113 +31,117 @@ const CallMap = dynamic(() => import("@/components/call/call-map"), {
       Loading map…
     </div>
   ),
-})
+});
 
 const mainScreenClass = `
     grid grid-cols-1 grid-rows-1 w-full h-full items-center justify-center p-6 gap-7
-  `
+  `;
 
 const screenContentClass = `
     grid grid-rows-8 h-full w-full gap-1
-  `
+  `;
 
 const screenContentWindowClass = `
     flex flex-col bg-white border-2 border-gray-200 p-5 rounded-sm transition-colors
-  `
+  `;
 
 const headerTabsClass = `
     flex flex-row w-full py-2 items-start gap-3 px-3 h-auto
-  `
+  `;
 
 const headerTabsButtonClass = `
     flex justify-center items-center h-full w-auto px-4 py-2
     text-gray-500
     rounded-md cursor-pointer hover:bg-gray-200
-  `
+  `;
 
 const headerTabsButtonActiveClass = `
     flex justify-center items-center h-full w-auto px-4 py-2
     text-indigo-700 bg-indigo-100 font-semibold
     rounded-md cursor-pointer hover:bg-indigo-200
-  `
+  `;
 
 const filterPageLabelClass = `
     flex flex-row justify-center items-center text-gray-500
-  `
+  `;
 
 const catergoryHeaderLabelsClass = `
     grid w-full h-10 text-gray-400 border-b-2 border-gray-100
-  `
+  `;
 
 const providedButtonClass = `
     bg-white rounded-lg border-2 border-gray-200 p-1 text-gray-400 px-5 cursor-pointer w-auto
     hover:bg-indigo-800 hover:text-white
-  `
+  `;
 
 const callButtonsColClass = `
     w-full mt-auto grid grid-cols-[1fr_1fr] gap-3 h-10
-  `
+  `;
 
 const cancelButtonClass = `
     bg-red-200 border rounded-xl border-red-500
     cursor-pointer hover:bg-red-300
-  `
+  `;
 
 const acceptButtonClass = `
     bg-green-300 border rounded-xl border-green-600 text-green-900
     cursor-pointer hover:bg-green-400
     disabled:opacity-50 disabled:cursor-default
-  `
+  `;
 
 const TABS: { key: TabId; label: string }[] = [
   { key: "pending", label: "Pending" },
   { key: "active", label: "Active" },
-]
+];
 
-const MAX_ITEMS_PER_PAGE = 99
+const MAX_ITEMS_PER_PAGE = 99;
 
 export function EmergenciesScreen() {
-  const router = useRouter()
-  const [isPending, startTransition] = useTransition()
+  const router = useRouter();
+  const [isPending, startTransition] = useTransition();
 
-  const [supabase] = React.useState(() => createClient())
-  const [requests, setRequests] = React.useState<EmergencyRequest[]>([])
-  const [loading, setLoading] = React.useState(true)
-  const [activeTab, setActiveTab] = React.useState<TabId>("pending")
-  const [currentPage, setPage] = React.useState(1)
-  const [selectedId, setSelectedId] = React.useState<number | null>(null)
-  const [summary, setSummary] = React.useState<OperatorCallSummary | null>(null)
-  const [summaryLoading, setSummaryLoading] = React.useState(false)
+  const [supabase] = React.useState(() => createClient());
+  const [requests, setRequests] = React.useState<EmergencyRequest[]>([]);
+  const [loading, setLoading] = React.useState(true);
+  const [activeTab, setActiveTab] = React.useState<TabId>("pending");
+  const [currentPage, setPage] = React.useState(1);
+  const [selectedId, setSelectedId] = React.useState<number | null>(null);
+  const [summary, setSummary] = React.useState<OperatorCallSummary | null>(
+    null,
+  );
+  const [summaryLoading, setSummaryLoading] = React.useState(false);
 
-  const [fitCount, setFitCount] = React.useState(MAX_ITEMS_PER_PAGE)
+  const [fitCount, setFitCount] = React.useState(MAX_ITEMS_PER_PAGE);
   const handleFitChange = useCallback(
     (n: number) => setFitCount((prev) => (prev === n ? prev : n)),
-    []
-  )
+    [],
+  );
 
-  const nowMs = useNow(15000)
+  const nowMs = useNow(15000);
 
   // ---- Load and subscribe ---------------------------------------------------
   React.useEffect(() => {
-    let cancelled = false
+    let cancelled = false;
 
     async function fetchExistingRequests() {
       const { data, error } = await supabase
         .from("tbl_emergency_req")
-        .select("*, resident:tbl_resident(id, first_name, middle_name, last_name, suffix)")
-        .order("created_at", { ascending: false })
+        .select(
+          "*, resident:tbl_resident(id, first_name, middle_name, last_name, suffix)",
+        )
+        .order("created_at", { ascending: false });
 
-      if (cancelled) return
+      if (cancelled) return;
 
       if (error) {
-        console.error("Error loading emergencies:", error)
+        console.error("Error loading emergencies:", error);
       } else {
-        setRequests((data ?? []) as EmergencyRequest[])
+        setRequests((data ?? []) as EmergencyRequest[]);
       }
-      setLoading(false)
+      setLoading(false);
     }
 
-    fetchExistingRequests()
+    fetchExistingRequests();
 
     const channel = supabase
       .channel("operator-emergency-requests")
@@ -146,46 +150,48 @@ export function EmergenciesScreen() {
         { event: "*", schema: "public", table: "tbl_emergency_req" },
         async (payload) => {
           if (payload.eventType === "DELETE") {
-            const targetId = payload.old?.id
+            const targetId = payload.old?.id;
             if (targetId) {
-              setRequests((current) => current.filter((req) => req.id !== targetId))
+              setRequests((current) =>
+                current.filter((req) => req.id !== targetId),
+              );
             }
-            return
+            return;
           }
 
           if (payload.eventType === "UPDATE") {
-            const targetId = payload.new?.id
-            const updatedStatus = payload.new?.status
+            const targetId = payload.new?.id;
+            const updatedStatus = payload.new?.status;
             if (updatedStatus) {
               setRequests((current) =>
                 current.map((req) =>
-                  req.id === targetId ? { ...req, status: updatedStatus } : req
-                )
-              )
+                  req.id === targetId ? { ...req, status: updatedStatus } : req,
+                ),
+              );
             }
-            return
+            return;
           }
 
           if (payload.eventType === "INSERT") {
-            const newRow = payload.new
-            if (!newRow) return
+            const newRow = payload.new;
+            if (!newRow) return;
 
             try {
-              const targetResidentId = newRow.resident_id
+              const targetResidentId = newRow.resident_id;
               if (!targetResidentId) {
-                console.error("Insert payload missing resident_id.")
-                return
+                console.error("Insert payload missing resident_id.");
+                return;
               }
 
               const { data: resident, error: resError } = await supabase
                 .from("tbl_resident")
                 .select("id, first_name, middle_name, last_name, suffix")
                 .eq("id", targetResidentId)
-                .single()
+                .single();
 
               if (resError || !resident) {
-                console.error("Could not fetch resident details:", resError)
-                return
+                console.error("Could not fetch resident details:", resError);
+                return;
               }
 
               const newRequest: EmergencyRequest = {
@@ -194,165 +200,199 @@ export function EmergenciesScreen() {
                 category: newRow.category,
                 status: newRow.status,
                 resident,
-              }
+              };
 
               setRequests((current) => {
-                if (current.some((req) => req.id === newRequest.id)) return current
-                return [newRequest, ...current]
-              })
+                if (current.some((req) => req.id === newRequest.id))
+                  return current;
+                return [newRequest, ...current];
+              });
             } catch (err) {
-              console.error("Error while processing inserted row:", err)
+              console.error("Error while processing inserted row:", err);
             }
           }
-        }
+        },
       )
       .subscribe((status) => {
-        console.log("Realtime channel status:", status)
-      })
+        console.log("Realtime channel status:", status);
+      });
 
     return () => {
-      cancelled = true
-      supabase.removeChannel(channel)
-    }
-  }, [supabase])
+      cancelled = true;
+      supabase.removeChannel(channel);
+    };
+  }, [supabase]);
 
   // ---- Derived lists --------------------------------------------------------
-  const rows = useMemo(() => requests.map(toRow), [requests])
-  const pendingRows = useMemo(() => rows.filter((r) => r.status === "pending"), [rows])
-  const activeRows = useMemo(() => rows.filter((r) => r.status === "active"), [rows])
-  const currentRows: EmergencyRow[] = activeTab === "pending" ? pendingRows : activeRows
+  const rows = useMemo(() => requests.map(toRow), [requests]);
+  const pendingRows = useMemo(
+    () => rows.filter((r) => r.status === "pending"),
+    [rows],
+  );
+  const activeRows = useMemo(
+    () => rows.filter((r) => r.status === "active"),
+    [rows],
+  );
+  const currentRows: EmergencyRow[] =
+    activeTab === "pending" ? pendingRows : activeRows;
 
-  const selectedRow = rows.find((r) => r.id === selectedId) ?? null
+  const selectedRow = rows.find((r) => r.id === selectedId) ?? null;
 
   // ---- Live locations (Active rows only, view-only) -------------------------
-  const liveEnabled = selectedRow?.status === "active"
+  const liveEnabled = selectedRow?.status === "active";
   const {
     mine: operatorFix,
     resident: liveResident,
     responder: liveResponder,
-  } = useOperatorLocations(supabase, `emergency-${selectedId ?? 0}`, liveEnabled, {
-    announceInCall: false,
-  })
+  } = useOperatorLocations(
+    supabase,
+    `emergency-${selectedId ?? 0}`,
+    liveEnabled,
+    {
+      announceInCall: false,
+    },
+  );
 
-  const incident = summary?.isPinned ? summary.pinned : null
+  const incident = summary?.isPinned ? summary.pinned : null;
 
   const residentSource: "live" | "current" | "reported" | "none" =
-    summary?.isPinned ? "reported"
-    : liveEnabled && liveResident ? "live"
-    : summary?.currentLocation ? "current"
-    : summary?.reporter ? "reported"
-    : "none"
+    summary?.isPinned
+      ? "reported"
+      : liveEnabled && liveResident
+        ? "live"
+        : summary?.currentLocation
+          ? "current"
+          : summary?.reporter
+            ? "reported"
+            : "none";
 
   const residentPin: LatLng | null =
-    residentSource === "live" ? liveResident
-    : residentSource === "current" ? summary?.currentLocation ?? null
-    : residentSource === "reported" ? summary?.reporter ?? null
-    : null
+    residentSource === "live"
+      ? liveResident
+      : residentSource === "current"
+        ? (summary?.currentLocation ?? null)
+        : residentSource === "reported"
+          ? (summary?.reporter ?? null)
+          : null;
 
   const residentLabel: Record<typeof residentSource, string> = {
     live: "Live resident location",
     current: "Resident's last known location",
     reported: "Resident's reported location",
     none: "No resident location yet",
-  }
+  };
 
   // ---- Paging (page size comes from how many rows fit) ----------------------
-  const itemsPerPage = Math.min(MAX_ITEMS_PER_PAGE, fitCount)
-  const totalPages = Math.max(1, Math.ceil(currentRows.length / itemsPerPage))
-  const page = Math.min(currentPage, totalPages)
-  const pageItems = currentRows.slice((page - 1) * itemsPerPage, page * itemsPerPage)
+  const itemsPerPage = Math.min(MAX_ITEMS_PER_PAGE, fitCount);
+  const totalPages = Math.max(1, Math.ceil(currentRows.length / itemsPerPage));
+  const page = Math.min(currentPage, totalPages);
+  const pageItems = currentRows.slice(
+    (page - 1) * itemsPerPage,
+    page * itemsPerPage,
+  );
 
   const turnPage = (direction: 1 | -1) =>
-    setPage(Math.min(totalPages, Math.max(1, page + direction)))
+    setPage(Math.min(totalPages, Math.max(1, page + direction)));
 
   // ---- Selection ------------------------------------------------------------
   // Clear the selection if its row leaves the current tab (claimed, deleted).
   React.useEffect(() => {
     if (selectedId !== null && !currentRows.some((r) => r.id === selectedId)) {
-      setSelectedId(null)
+      setSelectedId(null);
     }
-  }, [selectedId, currentRows])
+  }, [selectedId, currentRows]);
 
   // Load the summary once per selected row.
   React.useEffect(() => {
     if (selectedId === null) {
-      setSummary(null)
-      setSummaryLoading(false)
-      return
+      setSummary(null);
+      setSummaryLoading(false);
+      return;
     }
 
-    let cancelled = false
-    setSummary(null)
-    setSummaryLoading(true)
+    let cancelled = false;
+    setSummary(null);
+    setSummaryLoading(true);
     getOperatorCallSummary(selectedId)
       .then((res) => {
-        if (!cancelled) setSummary(res.success ? res.data : null)
+        if (!cancelled) setSummary(res.success ? res.data : null);
       })
       .catch((err) => {
-        console.error("Could not load emergency summary:", err)
-        if (!cancelled) setSummary(null)
+        console.error("Could not load emergency summary:", err);
+        if (!cancelled) setSummary(null);
       })
       .finally(() => {
-        if (!cancelled) setSummaryLoading(false)
-      })
+        if (!cancelled) setSummaryLoading(false);
+      });
 
     return () => {
-      cancelled = true
-    }
-  }, [selectedId])
+      cancelled = true;
+    };
+  }, [selectedId]);
 
   function changeTab(tab: TabId) {
-    setActiveTab(tab)
-    setPage(1)
-    setSelectedId(null)
+    setActiveTab(tab);
+    setPage(1);
+    setSelectedId(null);
   }
 
   function handleAccept(requestId: number) {
-    if (isPending) return
+    if (isPending) return;
 
     startTransition(async () => {
       try {
-        const result = await acceptEmergencyRequest(requestId)
+        const result = await acceptEmergencyRequest(requestId);
 
         if (!result.success) {
-          alert(`Could not claim request: ${result.error}`)
-          return
+          alert(`Could not claim request: ${result.error}`);
+          return;
         }
 
         if (result.roomId) {
           router.push(
-            `/operator/call/${result.roomId}?token=${encodeURIComponent(result.livekitToken)}`
-          )
+            `/operator/call/${result.roomId}?token=${encodeURIComponent(result.livekitToken)}`,
+          );
         } else {
-          alert("Request was claimed, but no call room was returned.")
+          alert("Request was claimed, but no call room was returned.");
         }
       } catch (error) {
-        alert(error instanceof Error ? error.message : "Error taking this request")
+        alert(
+          error instanceof Error ? error.message : "Error taking this request",
+        );
       }
-    })
+    });
   }
 
   const getTabLabel = (tab: TabId, label: string) =>
-    `${label} (${tab === "pending" ? pendingRows.length : activeRows.length})`
+    `${label} (${tab === "pending" ? pendingRows.length : activeRows.length})`;
 
   const mapStatusText = !selectedRow
     ? "No Resident or Pinned Location displayed."
     : summary?.isPinned
-    ? "Pinned emergency location"
-    : residentLabel[residentSource]
+      ? "Pinned emergency location"
+      : residentLabel[residentSource];
 
-  const canAccept = selectedRow !== null && selectedRow.status === "pending"
+  const canAccept = selectedRow !== null && selectedRow.status === "pending";
 
   return (
     <div className={mainScreenClass}>
-      <div className={`${screenContentClass} grid-rows-[minmax(0,1.2fr)_minmax(0,1fr)]!`}>
-        <div className={`${screenContentWindowClass} gap-5 min-h-0 overflow-hidden`}>
+      <div
+        className={`${screenContentClass} grid-rows-[minmax(0,1.2fr)_minmax(0,1fr)]!`}
+      >
+        <div
+          className={`${screenContentWindowClass} gap-5 min-h-0 overflow-hidden`}
+        >
           <div className="flex flex-row items-center gap-5">
             <div className="flex flex-row gap-2 items-center text-indigo-800">
               <DynamicIcon name="map" size={22} strokeWidth={2.0} />
               Map Viewer
             </div>
-            <DynamicIcon name="dot" size={22} className="text-gray-500" strokeWidth={2.0} />
+            <DynamicIcon
+              name="dot"
+              size={22}
+              className="text-gray-500"
+              strokeWidth={2.0}
+            />
             <div className="flex flex-row gap-2 items-center text-gray-500">
               <DynamicIcon name="pin" size={20} strokeWidth={2.0} />
               {mapStatusText}
@@ -362,7 +402,7 @@ export function EmergenciesScreen() {
             <div className="absolute inset-0">
               <CallMap
                 key={selectedId ?? "none"}
-                className="h-full w-full min-h-[500px]"
+                className="h-full w-full min-h-0"
                 incident={incident}
                 resident={residentPin}
                 responder={liveResponder}
@@ -387,13 +427,17 @@ export function EmergenciesScreen() {
                   {getTabLabel(tab.key, tab.label)}
                 </button>
               ))}
-              <div className={`${filterPageLabelClass} ml-auto w-auto h-full gap-2 relative`}>
+              <div
+                className={`${filterPageLabelClass} ml-auto w-auto h-full gap-2 relative`}
+              >
                 Page {page} of {totalPages}
               </div>
             </div>
 
             <div className={screenContentWindowClass}>
-              <div className={`${catergoryHeaderLabelsClass} items-start grid-cols-[0.8fr_1fr_1fr]`}>
+              <div
+                className={`${catergoryHeaderLabelsClass} items-start grid-cols-[0.8fr_1fr_1fr]`}
+              >
                 <p>Report Date</p>
                 <p>Category</p>
                 <p className="ml-auto">Resident</p>
@@ -414,10 +458,14 @@ export function EmergenciesScreen() {
           {/* RIGHT: details and actions */}
           <div className="grid grid-rows-[auto_1fr]!">
             <div className={`${headerTabsClass} h-14! justify-end`}>
-              <button className={`${providedButtonClass} h-full flex items-center px-4`}>
+              <button
+                className={`${providedButtonClass} h-full flex items-center px-4`}
+              >
                 <DynamicIcon name="pin" strokeWidth={2.0} />
               </button>
-              <button className={`${providedButtonClass} h-full flex items-center px-4`}>
+              <button
+                className={`${providedButtonClass} h-full flex items-center px-4`}
+              >
                 <DynamicIcon name="image" strokeWidth={2.0} />
               </button>
             </div>
@@ -430,14 +478,21 @@ export function EmergenciesScreen() {
                 loading={summaryLoading}
               />
 
-              <div className={`${callButtonsColClass} ${selectedId !== null ? "" : "hidden"}`}>
-                <button className={cancelButtonClass} onClick={() => setSelectedId(null)}>
+              <div
+                className={`${callButtonsColClass} ${selectedId !== null ? "" : "hidden"}`}
+              >
+                <button
+                  className={cancelButtonClass}
+                  onClick={() => setSelectedId(null)}
+                >
                   Cancel
                 </button>
                 <button
                   className={acceptButtonClass}
                   disabled={!canAccept || isPending}
-                  onClick={() => selectedId !== null && handleAccept(selectedId)}
+                  onClick={() =>
+                    selectedId !== null && handleAccept(selectedId)
+                  }
                 >
                   {isPending ? "Accepting..." : "Accept Request"}
                 </button>
@@ -447,5 +502,5 @@ export function EmergenciesScreen() {
         </div>
       </div>
     </div>
-  )
+  );
 }

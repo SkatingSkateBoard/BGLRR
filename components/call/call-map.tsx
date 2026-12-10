@@ -1,14 +1,21 @@
-'use client';
+"use client";
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { divIcon, latLngBounds, type Map as LeafletMap } from 'leaflet';
-import 'leaflet/dist/leaflet.css';
-import { MapContainer, Marker, Polyline, TileLayer, useMap, useMapEvents } from 'react-leaflet';
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
+import { divIcon, latLngBounds, type Map as LeafletMap } from "leaflet";
+import "leaflet/dist/leaflet.css";
+import {
+  MapContainer,
+  Marker,
+  Polyline,
+  TileLayer,
+  useMap,
+  useMapEvents,
+} from "react-leaflet";
 
 type LatLng = { lat: number; lng: number };
 // 'incident' is the pinned emergency location. 'operator' is the "you are here" pin.
-type PinKey = 'incident' | 'resident' | 'responder' | 'operator';
+type PinKey = "incident" | "resident" | "responder" | "operator";
 type Pin = { key: PinKey; lat: number; lng: number };
 type EdgePin = Pin & { x: number; y: number };
 
@@ -17,17 +24,32 @@ const EDGE_MARGIN = 28;
 
 const makeIcon = (color: string, label: string) =>
   divIcon({
-    className: '',
+    className: "",
     html: `<div style="background:${color};height:28px;min-width:28px;padding:0 6px;border-radius:9999px;border:3px solid white;box-shadow:0 0 0 2px rgba(0,0,0,.3);display:flex;align-items:center;justify-content:center;color:white;font:700 11px system-ui;white-space:nowrap">${label}</div>`,
     iconSize: [36, 28],
     iconAnchor: [18, 14],
   });
 
-const PIN_STYLE: Record<PinKey, { color: string; label: string; icon: ReturnType<typeof makeIcon> }> = {
-  incident: { color: '#ea580c', label: 'EMG', icon: makeIcon('#ea580c', 'EMG') },
-  resident: { color: '#dc2626', label: 'R', icon: makeIcon('#dc2626', 'R') },
-  responder: { color: '#059669', label: 'RSP', icon: makeIcon('#059669', 'RSP') },
-  operator: { color: '#7c3aed', label: 'YOU', icon: makeIcon('#7c3aed', 'YOU') },
+const PIN_STYLE: Record<
+  PinKey,
+  { color: string; label: string; icon: ReturnType<typeof makeIcon> }
+> = {
+  incident: {
+    color: "#ea580c",
+    label: "EMG",
+    icon: makeIcon("#ea580c", "EMG"),
+  },
+  resident: { color: "#dc2626", label: "R", icon: makeIcon("#dc2626", "R") },
+  responder: {
+    color: "#059669",
+    label: "RSP",
+    icon: makeIcon("#059669", "RSP"),
+  },
+  operator: {
+    color: "#7c3aed",
+    label: "YOU",
+    icon: makeIcon("#7c3aed", "YOU"),
+  },
 };
 
 /**
@@ -58,7 +80,13 @@ function FitOnce({ points }: { points: [number, number][] }) {
  * Fits the map to a newly calculated route. `routeKey` changes only when a
  * new route is calculated, so trimming the line never refits the map.
  */
-function FitRoute({ route, routeKey }: { route: [number, number][] | null; routeKey: unknown }) {
+function FitRoute({
+  route,
+  routeKey,
+}: {
+  route: [number, number][] | null;
+  routeKey: unknown;
+}) {
   const map = useMap();
 
   useEffect(() => {
@@ -125,7 +153,7 @@ function EdgePins({ pins }: { pins: Pin[] }) {
           style={{
             left: e.x,
             top: e.y,
-            transform: 'translate(-50%, -50%)',
+            transform: "translate(-50%, -50%)",
             backgroundColor: style.color,
             minWidth: 36,
             zIndex: 1000,
@@ -136,7 +164,7 @@ function EdgePins({ pins }: { pins: Pin[] }) {
         </button>
       );
     }),
-    map.getContainer()
+    map.getContainer(),
   );
 }
 
@@ -147,7 +175,7 @@ export default function CallMap({
   operator,
   route,
   routeKey,
-  className = 'h-72 w-full',
+  className = "h-72 w-full",
 }: {
   incident?: LatLng | null;
   resident: LatLng | null;
@@ -159,19 +187,33 @@ export default function CallMap({
 }) {
   const pins = useMemo<Pin[]>(() => {
     const list: Pin[] = [];
-    if (incident) list.push({ key: 'incident', lat: incident.lat, lng: incident.lng });
-    if (resident) list.push({ key: 'resident', lat: resident.lat, lng: resident.lng });
-    if (responder) list.push({ key: 'responder', lat: responder.lat, lng: responder.lng });
-    if (operator) list.push({ key: 'operator', lat: operator.lat, lng: operator.lng });
+    if (incident)
+      list.push({ key: "incident", lat: incident.lat, lng: incident.lng });
+    if (resident)
+      list.push({ key: "resident", lat: resident.lat, lng: resident.lng });
+    if (responder)
+      list.push({ key: "responder", lat: responder.lat, lng: responder.lng });
+    if (operator)
+      list.push({ key: "operator", lat: operator.lat, lng: operator.lng });
     return list;
   }, [incident, resident, responder, operator]);
 
-  const points = useMemo(() => pins.map((p) => [p.lat, p.lng] as [number, number]), [pins]);
-  const start: [number, number] = points[0] ?? [0, 0];
+  const points = useMemo(
+    () => pins.map((p) => [p.lat, p.lng] as [number, number]),
+    [pins],
+  );
+  const start: [number, number] = points[0] ?? [
+    14.727383204246985, 121.06898310048751,
+  ];
 
   return (
     <div className={`relative overflow-hidden rounded-2xl ${className}`}>
-      <MapContainer center={start} zoom={points.length ? 16 : 2} style={{ height: '100%', width: '100%' }}>
+      <MapContainer
+        center={start}
+        zoom={points.length ? 16 : 16}
+        style={{ height: "100%", width: "100%" }}
+        attributionControl={false}
+      >
         <TileLayer
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
@@ -182,17 +224,33 @@ export default function CallMap({
           <>
             <Polyline
               positions={route}
-              pathOptions={{ color: '#ffffff', weight: 9, opacity: 0.95, lineCap: 'round', lineJoin: 'round' }}
+              pathOptions={{
+                color: "#ffffff",
+                weight: 9,
+                opacity: 0.95,
+                lineCap: "round",
+                lineJoin: "round",
+              }}
             />
             <Polyline
               positions={route}
-              pathOptions={{ color: '#2563eb', weight: 5, opacity: 1, lineCap: 'round', lineJoin: 'round' }}
+              pathOptions={{
+                color: "#2563eb",
+                weight: 5,
+                opacity: 1,
+                lineCap: "round",
+                lineJoin: "round",
+              }}
             />
           </>
         )}
 
         {pins.map((p) => (
-          <Marker key={p.key} position={[p.lat, p.lng]} icon={PIN_STYLE[p.key].icon} />
+          <Marker
+            key={p.key}
+            position={[p.lat, p.lng]}
+            icon={PIN_STYLE[p.key].icon}
+          />
         ))}
 
         <FitOnce points={points} />

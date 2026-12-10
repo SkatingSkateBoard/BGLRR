@@ -63,19 +63,32 @@ export default function Map({
     { key: "resident", point: resident, label: "Resident" },
     { key: "responder", point: responder, label: "Responder" },
   ].filter(
-    (m): m is { key: string; point: { lat: number; lng: number }; label: string } =>
-      !!m.point
+    (
+      m,
+    ): m is {
+      key: string;
+      point: { lat: number; lng: number };
+      label: string;
+    } => !!m.point,
   );
 
   const points: LatLngTuple[] = markers.map((m) => [m.point.lat, m.point.lng]);
 
   return (
-    <div style={{ height: "100%", width: "100%", minHeight: "500px", position: "relative" }}>
+    <div
+      style={{
+        height: "100%",
+        width: "100%",
+        minHeight: "500px",
+        position: "relative",
+      }}
+    >
       <MapContainer
         center={center}
         zoom={zoom}
         scrollWheelZoom
         className="h-full w-full absolute inset-0 rounded-xl"
+        attributionControl={false}
       >
         <TileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
@@ -83,7 +96,11 @@ export default function Map({
         />
 
         {markers.map((m) => (
-          <Marker key={m.key} position={[m.point.lat, m.point.lng]} icon={defaultIcon}>
+          <Marker
+            key={m.key}
+            position={[m.point.lat, m.point.lng]}
+            icon={defaultIcon}
+          >
             <Popup>{m.label}</Popup>
           </Marker>
         ))}
