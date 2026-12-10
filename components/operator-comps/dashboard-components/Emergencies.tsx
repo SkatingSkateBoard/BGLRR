@@ -36,6 +36,10 @@ const CallMap = dynamic(() => import("@/components/call/call-map"), {
   ),
 });
 
+// Confirm this matches your Supabase storage bucket name.
+const EMERGENCY_PHOTO_BUCKET = "emergency-photos";
+const PHOTO_URL_TTL_SEC = 3600;
+
 const mainScreenClass = `
     grid grid-cols-1 grid-rows-1 w-full h-full items-center justify-center p-6 gap-7
   `;
@@ -75,6 +79,7 @@ const catergoryHeaderLabelsClass = `
 const providedButtonClass = `
     bg-white rounded-lg border-2 border-gray-200 p-1 text-gray-400 px-5 cursor-pointer w-auto
     hover:bg-indigo-800 hover:text-white
+    disabled:opacity-40 disabled:cursor-default disabled:hover:bg-white disabled:hover:text-gray-400
   `;
 
 const callButtonsColClass = `
@@ -101,6 +106,8 @@ const TABS: { key: TabId; label: string }[] = [
 
 const MAX_ITEMS_PER_PAGE = 99;
 
+type MapFocus = { lat: number; lng: number; nonce: number };
+
 export function EmergenciesScreen() {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -115,6 +122,10 @@ export function EmergenciesScreen() {
     null,
   );
   const [summaryLoading, setSummaryLoading] = React.useState(false);
+
+  const [photoUrl, setPhotoUrl] = React.useState<string | null>(null);
+  const [showPhoto, setShowPhoto] = React.useState(false);
+  const [focus, setFocus] = React.useState<MapFocus | null>(null);
 
   const [fitCount, setFitCount] = React.useState(MAX_ITEMS_PER_PAGE);
   const handleFitChange = useCallback(
@@ -294,6 +305,38 @@ export function EmergenciesScreen() {
     none: "No resident location yet",
   };
 
+  // ---- Photo (signed for the operator, loaded only when a row is selected) --
+  React.useEffect(() => {
+    setPhotoUrl(null);
+    setShowPhoto(false);
+    if (selectedId === null) return;
+
+    let cancelled = false;
+    (async () => {
+      const { data: req, error } = await supabase
+        .from("tbl_emergency_req")
+        .select("photo_emergency")
+        .eq("id", selectedId)
+        .single();
+
+      if (error || !req?.photo_emergency) return;
+
+      const { data, error: signError } = await supabase.storage
+        .from(EMERGENCY_PHOTO_BUCKET)
+        .createSignedUrl(req.photo_emergency, PHOTO_URL_TTL_SEC);
+
+      if (signError) {
+        console.error("Could not sign emergency photo:", signError.message);
+        return;
+      }
+      if (!cancelled) setPhotoUrl(data?.signedUrl ?? null);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedId, supabase]);
+
   // ---- Paging (page size comes from how many rows fit) ----------------------
   const itemsPerPage = Math.min(MAX_ITEMS_PER_PAGE, fitCount);
   const totalPages = Math.max(1, Math.ceil(currentRows.length / itemsPerPage));
@@ -346,6 +389,13 @@ export function EmergenciesScreen() {
     setActiveTab(tab);
     setPage(1);
     setSelectedId(null);
+  }
+
+  // Pin button: center on the EMG pin if it exists, otherwise on the resident.
+  function centerOnPin() {
+    const target = incident ?? residentPin;
+    if (!target) return;
+    setFocus({ lat: target.lat, lng: target.lng, nonce: Date.now() });
   }
 
   function goToCall(result: { roomId?: string; livekitToken?: string }) {
@@ -413,6 +463,8 @@ export function EmergenciesScreen() {
   const actionLabel =
     selectedRow?.status === "active" ? "Join Call" : "Accept Request";
 
+  const canCenter = incident !== null || residentPin !== null;
+
   return (
     <div className={mainScreenClass}>
       <div
@@ -446,6 +498,7 @@ export function EmergenciesScreen() {
                 resident={residentPin}
                 responder={liveResponder}
                 operator={operatorFix}
+                focus={focus}
               />
             </div>
           </div>
@@ -499,11 +552,19 @@ export function EmergenciesScreen() {
             <div className={`${headerTabsClass} h-14! justify-end`}>
               <button
                 className={`${providedButtonClass} h-full flex items-center px-4`}
+                onClick={centerOnPin}
+                disabled={!canCenter}
+                title="Center on emergency pin, or the resident"
               >
                 <DynamicIcon name="pin" strokeWidth={2.0} />
               </button>
               <button
                 className={`${providedButtonClass} h-full flex items-center px-4`}
+                onClick={() => setShowPhoto(true)}
+                disabled={!photoUrl}
+                title={
+                  photoUrl ? "View emergency photo" : "No photo for this request"
+                }
               >
                 <DynamicIcon name="image" strokeWidth={2.0} />
               </button>
@@ -544,6 +605,33 @@ export function EmergenciesScreen() {
           </div>
         </div>
       </div>
+
+      {showPhoto && photoUrl && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setShowPhoto(false)}
+          className="fixed inset-0 z-[2000] flex items-center justify-center bg-black/70 p-6"
+        >
+          <div
+            className="relative max-h-full max-w-3xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setShowPhoto(false)}
+              className="absolute -top-10 right-0 text-sm font-semibold text-white hover:underline"
+            >
+              Close
+            </button>
+            <img
+              src={photoUrl}
+              alt="Emergency photo"
+              className="max-h-[80vh] max-w-full rounded-lg bg-white object-contain"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
