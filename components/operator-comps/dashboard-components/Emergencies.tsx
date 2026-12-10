@@ -15,7 +15,10 @@ import {
   toRow,
   useNow,
 } from "./emergency-sub/emergency-utils";
-import { acceptEmergencyRequest } from "@/app/(Operator-Browser)/operator/dashboard/actions";
+import {
+  acceptEmergencyRequest,
+  joinEmergencyCall,
+} from "@/app/(Operator-Browser)/operator/dashboard/actions";
 import {
   getOperatorCallSummary,
   type OperatorCallSummary,
@@ -345,6 +348,16 @@ export function EmergenciesScreen() {
     setSelectedId(null);
   }
 
+  function goToCall(result: { roomId?: string; livekitToken?: string }) {
+    if (result.roomId && result.livekitToken) {
+      router.push(
+        `/operator/call/${result.roomId}?token=${encodeURIComponent(result.livekitToken)}`,
+      );
+    } else {
+      alert("No call room was returned.");
+    }
+  }
+
   function handleAccept(requestId: number) {
     if (isPending) return;
 
@@ -357,17 +370,30 @@ export function EmergenciesScreen() {
           return;
         }
 
-        if (result.roomId) {
-          router.push(
-            `/operator/call/${result.roomId}?token=${encodeURIComponent(result.livekitToken)}`,
-          );
-        } else {
-          alert("Request was claimed, but no call room was returned.");
-        }
+        goToCall(result);
       } catch (error) {
         alert(
           error instanceof Error ? error.message : "Error taking this request",
         );
+      }
+    });
+  }
+
+  function handleJoin(requestId: number) {
+    if (isPending) return;
+
+    startTransition(async () => {
+      try {
+        const result = await joinEmergencyCall(requestId);
+
+        if (!result.success) {
+          alert(`Could not join call: ${result.error}`);
+          return;
+        }
+
+        goToCall(result);
+      } catch (error) {
+        alert(error instanceof Error ? error.message : "Error joining this call");
       }
     });
   }
@@ -381,7 +407,11 @@ export function EmergenciesScreen() {
       ? "Pinned emergency location"
       : residentLabel[residentSource];
 
-  const canAccept = selectedRow !== null && selectedRow.status === "pending";
+  const canAct =
+    selectedRow?.status === "pending" || selectedRow?.status === "active";
+
+  const actionLabel =
+    selectedRow?.status === "active" ? "Join Call" : "Accept Request";
 
   return (
     <div className={mainScreenClass}>
@@ -498,12 +528,16 @@ export function EmergenciesScreen() {
                 </button>
                 <button
                   className={acceptButtonClass}
-                  disabled={!canAccept || isPending}
-                  onClick={() =>
-                    selectedId !== null && handleAccept(selectedId)
-                  }
+                  disabled={!canAct || isPending}
+                  onClick={() => {
+                    if (selectedId === null) return;
+                    if (selectedRow?.status === "pending")
+                      handleAccept(selectedId);
+                    else if (selectedRow?.status === "active")
+                      handleJoin(selectedId);
+                  }}
                 >
-                  {isPending ? "Accepting..." : "Accept Request"}
+                  {isPending ? "Working..." : actionLabel}
                 </button>
               </div>
             </div>
