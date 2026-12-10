@@ -1,549 +1,176 @@
-"use client";
+"use server";
 
-import * as React from "react";
-import { useTransition, useMemo, useCallback } from "react";
-import { useRouter } from "next/navigation";
-import dynamic from "next/dynamic";
-import { DynamicIcon } from "lucide-react/dynamic";
-import { createClient } from "@/utils/supabase/client";
-import { EmergencyListItems } from "./emergency-sub/EmergencyListItems";
-import { EmergencyDetails } from "./emergency-sub/EmergencyDetails";
-import {
-  EmergencyRequest,
-  EmergencyRow,
-  TabId,
-  toRow,
-  useNow,
-} from "./emergency-sub/emergency-utils";
-import {
-  acceptEmergencyRequest,
-  joinEmergencyCall,
-} from "@/app/(Operator-Browser)/operator/dashboard/actions";
-import {
-  getOperatorCallSummary,
-  type OperatorCallSummary,
-} from "@/app/actions/operator-call-actions";
-import { useOperatorLocations } from "@/app/hooks/useOperatorLocation";
-import type { LatLng } from "@/app/hooks/useLiveLocation";
+import { createClient } from "@/utils/supabase/server";
+import { AccessToken } from "livekit-server-sdk";
 
-// Leaflet needs `window`, so the map loads on the client only.
-const CallMap = dynamic(() => import("@/components/call/call-map"), {
-  ssr: false,
-  loading: () => (
-    <div className="flex h-full w-full items-center justify-center text-xs text-gray-400">
-      Loading map…
-    </div>
-  ),
-});
+type Operator = {
+  id: number;
+  user_id: string;
+  username: string;
+};
 
-const mainScreenClass = `
-    grid grid-cols-1 grid-rows-1 w-full h-full items-center justify-center p-6 gap-7
-  `;
+interface EmergencyRequestUpdateResponse {
+  id: number;
+  status: string;
+  operator_id: number | null;
+  created_at: string;
+  category?: string;
+  resident: {
+    first_name: string;
+    last_name: string;
+  } | null;
+}
 
-const screenContentClass = `
-    grid grid-rows-8 h-full w-full gap-1
-  `;
+/**
+ * Validates operator authentication, claims a pending emergency request,
+ * and generates a secure LiveKit JWT token for communication.
+ */
+export async function acceptEmergencyRequest(requestId: number) {
+  try {
+    const supabase = await createClient();
 
-const screenContentWindowClass = `
-    flex flex-col bg-white border-2 border-gray-200 p-5 rounded-sm transition-colors
-  `;
-
-const headerTabsClass = `
-    flex flex-row w-full py-2 items-start gap-3 px-3 h-auto
-  `;
-
-const headerTabsButtonClass = `
-    flex justify-center items-center h-full w-auto px-4 py-2
-    text-gray-500
-    rounded-md cursor-pointer hover:bg-gray-200
-  `;
-
-const headerTabsButtonActiveClass = `
-    flex justify-center items-center h-full w-auto px-4 py-2
-    text-indigo-700 bg-indigo-100 font-semibold
-    rounded-md cursor-pointer hover:bg-indigo-200
-  `;
-
-const filterPageLabelClass = `
-    flex flex-row justify-center items-center text-gray-500
-  `;
-
-const catergoryHeaderLabelsClass = `
-    grid w-full h-10 text-gray-400 border-b-2 border-gray-100
-  `;
-
-const providedButtonClass = `
-    bg-white rounded-lg border-2 border-gray-200 p-1 text-gray-400 px-5 cursor-pointer w-auto
-    hover:bg-indigo-800 hover:text-white
-  `;
-
-const callButtonsColClass = `
-    w-full mt-auto grid grid-cols-[1fr_1fr] gap-3 h-10
-  `;
-
-const cancelButtonClass = `
-    bg-red-200 border rounded-xl border-red-500
-    cursor-pointer hover:bg-red-300
-  `;
-
-const acceptButtonClass = `
-    bg-green-300 border rounded-xl border-green-600 text-green-900
-    cursor-pointer hover:bg-green-400
-    disabled:opacity-50 disabled:cursor-default
-  `;
-
-const TABS: { key: TabId; label: string }[] = [
-  { key: "pending", label: "Pending" },
-  { key: "active", label: "Active" },
-  { key: "on-standby", label: "Standby" },
-  { key: "resolving", label: "Claimed" },
-];
-
-const MAX_ITEMS_PER_PAGE = 99;
-
-export function EmergenciesScreen() {
-  const router = useRouter();
-  const [isPending, startTransition] = useTransition();
-
-  const [supabase] = React.useState(() => createClient());
-  const [requests, setRequests] = React.useState<EmergencyRequest[]>([]);
-  const [loading, setLoading] = React.useState(true);
-  const [activeTab, setActiveTab] = React.useState<TabId>("pending");
-  const [currentPage, setPage] = React.useState(1);
-  const [selectedId, setSelectedId] = React.useState<number | null>(null);
-  const [summary, setSummary] = React.useState<OperatorCallSummary | null>(
-    null,
-  );
-  const [summaryLoading, setSummaryLoading] = React.useState(false);
-
-  const [fitCount, setFitCount] = React.useState(MAX_ITEMS_PER_PAGE);
-  const handleFitChange = useCallback(
-    (n: number) => setFitCount((prev) => (prev === n ? prev : n)),
-    [],
-  );
-
-  const nowMs = useNow(15000);
-
-  // ---- Load and subscribe ---------------------------------------------------
-  React.useEffect(() => {
-    let cancelled = false;
-
-    async function fetchExistingRequests() {
-      const { data, error } = await supabase
-        .from("tbl_emergency_req")
-        .select(
-          "*, resident:tbl_resident(id, first_name, middle_name, last_name, suffix)",
-        )
-        .order("created_at", { ascending: false });
-
-      if (cancelled) return;
-
-      if (error) {
-        console.error("Error loading emergencies:", error);
-      } else {
-        setRequests((data ?? []) as EmergencyRequest[]);
-      }
-      setLoading(false);
+    // 1. Verify that the current operator session is fully authenticated
+    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    if (userError || !user) {
+      return { success: false, error: "Operator is not authenticated." };
     }
 
-    fetchExistingRequests();
+    const { data: operatorData, error: operatorError } = await supabase
+      .from("tbl_operator")
+      .select("id, user_id, username")
+      .eq("user_id", user.id)
+      .single();
 
-    const channel = supabase
-      .channel("operator-emergency-requests")
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "tbl_emergency_req" },
-        async (payload) => {
-          if (payload.eventType === "DELETE") {
-            const targetId = payload.old?.id;
-            if (targetId) {
-              setRequests((current) =>
-                current.filter((req) => req.id !== targetId),
-              );
-            }
-            return;
-          }
-
-          if (payload.eventType === "UPDATE") {
-            const targetId = payload.new?.id;
-            const updatedStatus = payload.new?.status;
-            if (updatedStatus) {
-              setRequests((current) =>
-                current.map((req) =>
-                  req.id === targetId ? { ...req, status: updatedStatus } : req,
-                ),
-              );
-            }
-            return;
-          }
-
-          if (payload.eventType === "INSERT") {
-            const newRow = payload.new;
-            if (!newRow) return;
-
-            try {
-              const targetResidentId = newRow.resident_id;
-              if (!targetResidentId) {
-                console.error("Insert payload missing resident_id.");
-                return;
-              }
-
-              const { data: resident, error: resError } = await supabase
-                .from("tbl_resident")
-                .select("id, first_name, middle_name, last_name, suffix")
-                .eq("id", targetResidentId)
-                .single();
-
-              if (resError || !resident) {
-                console.error("Could not fetch resident details:", resError);
-                return;
-              }
-
-              const newRequest: EmergencyRequest = {
-                id: newRow.id,
-                created_at: newRow.created_at,
-                category: newRow.category,
-                status: newRow.status,
-                resident,
-              };
-
-              setRequests((current) => {
-                if (current.some((req) => req.id === newRequest.id))
-                  return current;
-                return [newRequest, ...current];
-              });
-            } catch (err) {
-              console.error("Error while processing inserted row:", err);
-            }
-          }
-        },
-      )
-      .subscribe((status) => {
-        console.log("Realtime channel status:", status);
-      });
-
-    return () => {
-      cancelled = true;
-      supabase.removeChannel(channel);
-    };
-  }, [supabase]);
-
-  // ---- Derived lists --------------------------------------------------------
-  const rows = useMemo(() => requests.map(toRow), [requests]);
-
-  const rowsByTab = useMemo(() => {
-    const map: Record<TabId, EmergencyRow[]> = {
-      pending: [],
-      active: [],
-      "on-standby": [],
-      resolving: [],
-    };
-    for (const r of rows) {
-      if (r.status === "pending") map.pending.push(r);
-      else if (r.status === "active") map.active.push(r);
-      else if (r.status === "on-standby") map["on-standby"].push(r);
-      else if (r.status === "resolving") map.resolving.push(r);
-    }
-    return map;
-  }, [rows]);
-
-  const currentRows: EmergencyRow[] = rowsByTab[activeTab];
-  const selectedRow = rows.find((r) => r.id === selectedId) ?? null;
-
-  // ---- Live locations (Active rows only, view-only) -------------------------
-  const liveEnabled = selectedRow?.status === "active";
-  const {
-    mine: operatorFix,
-    resident: liveResident,
-    responder: liveResponder,
-  } = useOperatorLocations(
-    supabase,
-    `emergency-${selectedId ?? 0}`,
-    liveEnabled,
-    {
-      announceInCall: false,
-    },
-  );
-
-  const incident = summary?.isPinned ? summary.pinned : null;
-
-  const residentSource: "live" | "current" | "reported" | "none" =
-    summary?.isPinned
-      ? "reported"
-      : liveEnabled && liveResident
-        ? "live"
-        : summary?.currentLocation
-          ? "current"
-          : summary?.reporter
-            ? "reported"
-            : "none";
-
-  const residentPin: LatLng | null =
-    residentSource === "live"
-      ? liveResident
-      : residentSource === "current"
-        ? (summary?.currentLocation ?? null)
-        : residentSource === "reported"
-          ? (summary?.reporter ?? null)
-          : null;
-
-  const residentLabel: Record<typeof residentSource, string> = {
-    live: "Live resident location",
-    current: "Resident's last known location",
-    reported: "Resident's reported location",
-    none: "No resident location yet",
-  };
-
-  // ---- Paging (page size comes from how many rows fit) ----------------------
-  const itemsPerPage = Math.min(MAX_ITEMS_PER_PAGE, fitCount);
-  const totalPages = Math.max(1, Math.ceil(currentRows.length / itemsPerPage));
-  const page = Math.min(currentPage, totalPages);
-  const pageItems = currentRows.slice(
-    (page - 1) * itemsPerPage,
-    page * itemsPerPage,
-  );
-
-  const turnPage = (direction: 1 | -1) =>
-    setPage(Math.min(totalPages, Math.max(1, page + direction)));
-
-  // ---- Selection ------------------------------------------------------------
-  // Clear the selection if its row leaves the current tab (claimed, deleted).
-  React.useEffect(() => {
-    if (selectedId !== null && !currentRows.some((r) => r.id === selectedId)) {
-      setSelectedId(null);
-    }
-  }, [selectedId, currentRows]);
-
-  // Load the summary once per selected row.
-  React.useEffect(() => {
-    if (selectedId === null) {
-      setSummary(null);
-      setSummaryLoading(false);
-      return;
+    if (operatorError || !operatorData) {
+      return { success: false, error: "Failed to locate operator record within the tracking ledger." };
     }
 
-    let cancelled = false;
-    setSummary(null);
-    setSummaryLoading(true);
-    getOperatorCallSummary(selectedId)
-      .then((res) => {
-        if (!cancelled) setSummary(res.success ? res.data : null);
-      })
-      .catch((err) => {
-        console.error("Could not load emergency summary:", err);
-        if (!cancelled) setSummary(null);
-      })
-      .finally(() => {
-        if (!cancelled) setSummaryLoading(false);
-      });
+    const operator = operatorData as Operator;
 
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedId]);
+    // 2. Atomic claim: only succeeds if the row is still pending
+    const { data: updatedRows, error: updateError } = await supabase
+      .from("tbl_emergency_req")
+      .update({ status: "active", operator_id: operator.id })
+      .eq("id", requestId)
+      .eq("status", "pending")
+      .select("id, created_at, status, category, resident:tbl_resident(first_name, last_name)");
 
-  function changeTab(tab: TabId) {
-    setActiveTab(tab);
-    setPage(1);
-    setSelectedId(null);
-  }
-
-  function goToCall(result: { roomId?: string; livekitToken?: string }) {
-    if (result.roomId && result.livekitToken) {
-      router.push(
-        `/operator/call/${result.roomId}?token=${encodeURIComponent(result.livekitToken)}`,
-      );
-    } else {
-      alert("No call room was returned.");
+    if (updateError) {
+      return { success: false, error: `Database transaction failed: ${updateError.message}` };
     }
-  }
 
-  function handleAccept(requestId: number) {
-    if (isPending) return;
+    // Concurrency protection: multiple operators pressing Accept at once
+    if (!updatedRows || updatedRows.length === 0) {
+      return { success: false, error: "This emergency request has already been claimed by another operator." };
+    }
 
-    startTransition(async () => {
-      try {
-        const result = await acceptEmergencyRequest(requestId);
+    const tickets = updatedRows as unknown as EmergencyRequestUpdateResponse[];
+    const claimedTicket = tickets[0];
 
-        if (!result.success) {
-          alert(`Could not claim request: ${result.error}`);
-          return;
-        }
+    // 3. LiveKit room and identity
+    const roomName = `emergency-${requestId}`;
+    const rawName = String(operator.username ?? operator.id);
+    const participantName = rawName.startsWith("Operator-")
+      ? rawName
+      : `Operator-${rawName}`;
 
-        goToCall(result);
-      } catch (error) {
-        alert(
-          error instanceof Error ? error.message : "Error taking this request",
-        );
-      }
+    const apiKey = process.env.LIVEKIT_API_KEY;
+    const apiSecret = process.env.LIVEKIT_API_SECRET;
+
+    if (!apiKey || !apiSecret) {
+      return { success: false, error: "LiveKit configuration credentials are missing on the host dashboard deployment variables." };
+    }
+
+    // 4. Access grants valid for 1 hour
+    const at = new AccessToken(apiKey, apiSecret, { identity: participantName, ttl: "1h" });
+    at.addGrant({
+      roomJoin: true,
+      room: roomName,
+      canPublish: true,
+      canSubscribe: true,
     });
+
+    const token = await at.toJwt();
+
+    return {
+      success: true,
+      roomId: roomName,
+      livekitToken: token,
+      updatedTicket: claimedTicket,
+      error: null,
+    };
+  } catch (globalError: any) {
+    console.error("Operator Accept Action Fatal Crash:", globalError);
+    return {
+      success: false,
+      error: `Server Crash: ${globalError?.message || "Unknown error context during session negotiation."}`,
+    };
   }
+}
 
-  function handleJoin(requestId: number) {
-    if (isPending) return;
+/**
+ * Re-issues a token for an active call, only for the operator assigned to it.
+ */
+export async function joinEmergencyCall(requestId: number) {
+  try {
+    const supabase = await createClient();
 
-    startTransition(async () => {
-      try {
-        const result = await joinEmergencyCall(requestId);
+    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    if (userError || !user) {
+      return { success: false, error: "Operator is not authenticated." };
+    }
 
-        if (!result.success) {
-          alert(`Could not join call: ${result.error}`);
-          return;
-        }
+    const { data: operatorData, error: operatorError } = await supabase
+      .from("tbl_operator")
+      .select("id, user_id, username")
+      .eq("user_id", user.id)
+      .single();
 
-        goToCall(result);
-      } catch (error) {
-        alert(error instanceof Error ? error.message : "Error joining this call");
-      }
-    });
+    if (operatorError || !operatorData) {
+      return { success: false, error: "Failed to locate operator record." };
+    }
+
+    const operator = operatorData as Operator;
+
+    // Only the operator who accepted this request can rejoin it.
+    const { data: req, error: reqError } = await supabase
+      .from("tbl_emergency_req")
+      .select("id, status, operator_id")
+      .eq("id", requestId)
+      .single();
+
+    if (reqError || !req) {
+      return { success: false, error: "Emergency request not found." };
+    }
+
+    if (req.status !== "active" || req.operator_id !== operator.id) {
+      return { success: false, error: "This call is not assigned to you." };
+    }
+
+    const roomName = `emergency-${requestId}`;
+    const apiKey = process.env.LIVEKIT_API_KEY;
+    const apiSecret = process.env.LIVEKIT_API_SECRET;
+
+    if (!apiKey || !apiSecret) {
+      return { success: false, error: "LiveKit configuration credentials are missing." };
+    }
+
+    const rawName = String(operator.username ?? operator.id);
+    const participantName = rawName.startsWith("Operator-")
+      ? rawName
+      : `Operator-${rawName}`;
+
+    const at = new AccessToken(apiKey, apiSecret, { identity: participantName, ttl: "1h" });
+    at.addGrant({ roomJoin: true, room: roomName, canPublish: true, canSubscribe: true });
+
+    const token = await at.toJwt();
+
+    return { success: true, roomId: roomName, livekitToken: token, error: null };
+  } catch (globalError: any) {
+    console.error("Operator Join Action Fatal Crash:", globalError);
+    return {
+      success: false,
+      error: `Server Crash: ${globalError?.message || "Unknown error context."}`,
+    };
   }
-
-  const getTabLabel = (tab: TabId, label: string) =>
-    `${label} (${rowsByTab[tab].length})`;
-
-  const mapStatusText = !selectedRow
-    ? "No Resident or Pinned Location displayed."
-    : summary?.isPinned
-      ? "Pinned emergency location"
-      : residentLabel[residentSource];
-
-  const canAct =
-    selectedRow?.status === "pending" || selectedRow?.status === "active";
-
-  const actionLabel =
-    selectedRow?.status === "active" ? "Join Call" : "Accept Request";
-
-  return (
-    <div className={mainScreenClass}>
-      <div
-        className={`${screenContentClass} grid-rows-[minmax(0,1.2fr)_minmax(0,1fr)]!`}
-      >
-        <div
-          className={`${screenContentWindowClass} gap-5 min-h-0 overflow-hidden`}
-        >
-          <div className="flex flex-row items-center gap-5">
-            <div className="flex flex-row gap-2 items-center text-indigo-800">
-              <DynamicIcon name="map" size={22} strokeWidth={2.0} />
-              Map Viewer
-            </div>
-            <DynamicIcon
-              name="dot"
-              size={22}
-              className="text-gray-500"
-              strokeWidth={2.0}
-            />
-            <div className="flex flex-row gap-2 items-center text-gray-500">
-              <DynamicIcon name="pin" size={20} strokeWidth={2.0} />
-              {mapStatusText}
-            </div>
-          </div>
-          <div className="relative flex-1 min-h-0">
-            <div className="absolute inset-0">
-              <CallMap
-                key={selectedId ?? "none"}
-                className="h-full w-full min-h-0"
-                incident={incident}
-                resident={residentPin}
-                responder={liveResponder}
-                operator={operatorFix}
-              />
-            </div>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-[1.5fr_1fr] gap-5">
-          {/* LEFT: tabs, header, list */}
-          <div className="grid grid-rows-[auto_1fr]!">
-            <div className={`${headerTabsClass} h-14!`}>
-              {TABS.map((tab) => (
-                <button
-                  key={tab.key}
-                  onClick={() => changeTab(tab.key)}
-                  className={`${headerTabsButtonClass} ${
-                    activeTab === tab.key ? headerTabsButtonActiveClass : ""
-                  }`}
-                >
-                  {getTabLabel(tab.key, tab.label)}
-                </button>
-              ))}
-              <div
-                className={`${filterPageLabelClass} ml-auto w-auto h-full gap-2 relative`}
-              >
-                Page {page} of {totalPages}
-              </div>
-            </div>
-
-            <div className={screenContentWindowClass}>
-              <div
-                className={`${catergoryHeaderLabelsClass} items-start grid-cols-[0.8fr_1fr_1fr]`}
-              >
-                <p>Report Date</p>
-                <p>Category</p>
-                <p className="ml-auto">Resident</p>
-              </div>
-
-              <EmergencyListItems
-                items={pageItems}
-                page={page}
-                onTurnPage={turnPage}
-                onFitChange={handleFitChange}
-                selectedId={selectedId}
-                onSelect={setSelectedId}
-                nowMs={nowMs}
-              />
-            </div>
-          </div>
-
-          {/* RIGHT: details and actions */}
-          <div className="grid grid-rows-[auto_1fr]!">
-            <div className={`${headerTabsClass} h-14! justify-end`}>
-              <button
-                className={`${providedButtonClass} h-full flex items-center px-4`}
-              >
-                <DynamicIcon name="pin" strokeWidth={2.0} />
-              </button>
-              <button
-                className={`${providedButtonClass} h-full flex items-center px-4`}
-              >
-                <DynamicIcon name="image" strokeWidth={2.0} />
-              </button>
-            </div>
-
-            <div className={`${screenContentWindowClass} h-full`}>
-              <EmergencyDetails
-                key={selectedId ?? "none"}
-                selectedId={selectedId}
-                summary={summary}
-                loading={summaryLoading}
-              />
-
-              <div
-                className={`${callButtonsColClass} ${selectedId !== null ? "" : "hidden"}`}
-              >
-                <button
-                  className={cancelButtonClass}
-                  onClick={() => setSelectedId(null)}
-                >
-                  Cancel
-                </button>
-                <button
-                  className={acceptButtonClass}
-                  disabled={!canAct || isPending}
-                  onClick={() => {
-                    if (selectedId === null) return;
-                    if (selectedRow?.status === "pending")
-                      handleAccept(selectedId);
-                    else if (selectedRow?.status === "active")
-                      handleJoin(selectedId);
-                  }}
-                >
-                  {isPending ? "Working..." : actionLabel}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
 }
