@@ -92,6 +92,8 @@ const acceptButtonClass = `
 const TABS: { key: TabId; label: string }[] = [
   { key: "pending", label: "Pending" },
   { key: "active", label: "Active" },
+  { key: "on-standby", label: "Standby" },
+  { key: "resolving", label: "Claimed" },
 ];
 
 const MAX_ITEMS_PER_PAGE = 99;
@@ -225,17 +227,24 @@ export function EmergenciesScreen() {
 
   // ---- Derived lists --------------------------------------------------------
   const rows = useMemo(() => requests.map(toRow), [requests]);
-  const pendingRows = useMemo(
-    () => rows.filter((r) => r.status === "pending"),
-    [rows],
-  );
-  const activeRows = useMemo(
-    () => rows.filter((r) => r.status === "active"),
-    [rows],
-  );
-  const currentRows: EmergencyRow[] =
-    activeTab === "pending" ? pendingRows : activeRows;
 
+  const rowsByTab = useMemo(() => {
+    const map: Record<TabId, EmergencyRow[]> = {
+      pending: [],
+      active: [],
+      "on-standby": [],
+      resolving: [],
+    };
+    for (const r of rows) {
+      if (r.status === "pending") map.pending.push(r);
+      else if (r.status === "active") map.active.push(r);
+      else if (r.status === "on-standby") map["on-standby"].push(r);
+      else if (r.status === "resolving") map.resolving.push(r);
+    }
+    return map;
+  }, [rows]);
+
+  const currentRows: EmergencyRow[] = rowsByTab[activeTab];
   const selectedRow = rows.find((r) => r.id === selectedId) ?? null;
 
   // ---- Live locations (Active rows only, view-only) -------------------------
@@ -364,7 +373,7 @@ export function EmergenciesScreen() {
   }
 
   const getTabLabel = (tab: TabId, label: string) =>
-    `${label} (${tab === "pending" ? pendingRows.length : activeRows.length})`;
+    `${label} (${rowsByTab[tab].length})`;
 
   const mapStatusText = !selectedRow
     ? "No Resident or Pinned Location displayed."

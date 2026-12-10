@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-export type TabId = "pending" | "active";
+export type TabId = "pending" | "active" | "on-standby" | "resolving";
 
 export type Resident = {
   id: number;

@@ -102,7 +102,8 @@ export function HistoryDetails({
               <span className="font-semibold text-indigo-950">Call started</span>: {formatClock(created)}
             </p>
             <p>
-              <span className="font-semibold text-indigo-950">Call ended</span>: {formatClock(row.resolved_at)}
+              <span className="font-semibold text-indigo-950">Call ended</span>:{" "}
+                {formatClock(row.resolved_at)}
             </p>
             <p>
               <span className="font-semibold text-indigo-950">Resolved at</span>:{" "}
