@@ -10,6 +10,7 @@ import { RegisteredScreen } from "./Residents";
 import { AnnouncementsScreen } from "./Announcements";
 import { HistoryPage } from "./History";
 import { BlotterScreen } from "./Blotter";
+import AnalyticsDashboard from "./Analytics";
 
 export function DashboardSideBar() {
   // CSS CLASSES
@@ -241,7 +242,11 @@ export function DashboardSideBar() {
   };
 
   const screens: Record<string, React.ReactNode> = {
-    Overview: <PlaceholderScreen title="Overview" />,
+    Overview: (
+    <div className="flex-1 min-h-0 overflow-y-auto">
+      <AnalyticsDashboard />
+    </div>
+    ), 
     History: <HistoryPage />,
     Emergencies: <EmergenciesScreen />,
     Residents: <RegisteredScreen />,
