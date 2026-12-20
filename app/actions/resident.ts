@@ -102,7 +102,7 @@ export async function createEmergencyRequest(
           pinned_latitude: pinned?.latitude ?? null,
           pinned_longitude: pinned?.longitude ?? null,
           resident_description: description,
-          photo_emergency: null,
+          emergency_clip: null,
         })
         .select("id, status")
         .single();
@@ -178,7 +178,7 @@ export async function getActiveEmergencyCall() {
   }
 }
 
-export async function attachEmergencyPhoto(emergencyId: number, photoPath: string) {
+export async function attachEmergencyClip(emergencyId: number, clipPath: string) {
   try {
     const supabase = await createClient();
 
@@ -201,18 +201,18 @@ export async function attachEmergencyPhoto(emergencyId: number, photoPath: strin
 
     const { error } = await supabaseAdmin
       .from("tbl_emergency_req")
-      .update({ photo_emergency: photoPath })
+      .update({ emergency_clip: clipPath })
       .eq("id", emergencyId)
       .eq("resident_id", resident.id);
 
     if (error) {
-      console.error("Failed to attach photo path:", error.message);
+      console.error("Failed to attach clip path:", error.message);
       return { success: false, error: error.message };
     }
 
     return { success: true };
   } catch (err: any) {
-    console.error("Attach photo error:", err);
+    console.error("Attach clip error:", err);
     return { success: false, error: err?.message || "Unknown error." };
   }
 }

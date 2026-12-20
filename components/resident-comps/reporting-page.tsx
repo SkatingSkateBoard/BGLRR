@@ -3,11 +3,12 @@
 import React, { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
-import { createEmergencyRequest, attachEmergencyPhoto } from "@/app/actions/resident";
+import { createEmergencyRequest, attachEmergencyClip } from "@/app/actions/resident";
 import { logout } from "@/app/actions/auth";
 import { createClient } from "@/utils/supabase/client";
 import type { LatLng, FlyTarget } from "./report-map";
 import { searchPlaces, type GeoResult } from "@/lib/geocode";
+import { ClipRecorder } from "./clip-recorder";
 
 const ReportMap = dynamic(() => import("./report-map"), {
   ssr: false,
@@ -21,7 +22,11 @@ const ReportMap = dynamic(() => import("./report-map"), {
 // Fallback map center if GPS isn't available. Approximate center of Greater Lagro, Quezon City.
 const DEFAULT_CENTER: LatLng = { lat: 14.727, lng: 121.055 };
 
-type Step = "photo" | "notes" | "where" | "map";
+// Used only when the phone's own camera app is the fallback: its clip is checked after recording.
+const MAX_CLIP_SECONDS = 5;
+const CLIP_TOLERANCE = 0.5;
+
+type Step = "clip" | "notes" | "where" | "map";
 
 export interface EmergencyCategory {
   id: string;
@@ -171,6 +176,24 @@ const categories: EmergencyCategory[] = [
   },
 ];
 
+// Reads the length of a video file, in seconds, without uploading it. Used for the phone-camera fallback.
+function getClipDuration(clip: File): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(clip);
+    const video = document.createElement("video");
+    video.preload = "metadata";
+    video.onloadedmetadata = () => {
+      URL.revokeObjectURL(url);
+      resolve(video.duration);
+    };
+    video.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("Hindi mabasa ang video."));
+    };
+    video.src = url;
+  });
+}
+
 export default function ReportingDashboard() {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -185,11 +208,12 @@ export default function ReportingDashboard() {
   // --- Temporary Layout Form Buffers ---
   const [chosenCategory, setChosenCategory] = useState<string | null>(null);
   const [description, setDescription] = useState("");
-  const [capturedPhoto, setCapturedPhoto] = useState<string | null>(null);
+  const [clipUrl, setClipUrl] = useState<string | null>(null); // preview URL for the clip
   const [isPopupOpen, setIsPopupOpen] = useState(false);
+  const [recorderOpen, setRecorderOpen] = useState(false);
 
-  // Sheet flow: photo → notes → where → (map, only for "Hindi, ibang lugar")
-  const [step, setStep] = useState<Step>("photo");
+  // Sheet flow: clip → notes → where → (map, only for "Hindi, ibang lugar")
+  const [step, setStep] = useState<Step>("clip");
 
   // Actual File
   const [file, setFile] = useState<File | null>(null);
@@ -210,6 +234,13 @@ export default function ReportingDashboard() {
   const [searchError, setSearchError] = useState<string | null>(null);
 
   const busy = locating || isSubmitting;
+
+  // Free the preview URL when the clip is replaced, retaken, cancelled, or the page unmounts.
+  useEffect(() => {
+    return () => {
+      if (clipUrl) URL.revokeObjectURL(clipUrl);
+    };
+  }, [clipUrl]);
 
   const getPosition = (options?: PositionOptions): Promise<GeolocationPosition> => {
     return new Promise((resolve, reject) => {
@@ -273,51 +304,69 @@ export default function ReportingDashboard() {
     return () => document.removeEventListener("click", handleClickOutside);
   }, []);
 
-  // 1. Core Category Event Handler
-  const handleCategoryClick = async (category: string) => {
+  // 1. Core Category Event Handler: opens the in-app recorder
+  const handleCategoryClick = (category: string) => {
     setChosenCategory(category);
     setPin(null);
     setReporterGps(null);
     setMapTarget(null);
     setLocateError(null);
+    setReportError(null);
     setSearchQuery("");
     setSearchResults([]);
     setSearchError(null);
     setDescription("");
-    if (fileInputRef.current) {
-      fileInputRef.current.value = "";
-      fileInputRef.current.click(); // Triggers device native system capture sheet intent
-    }
+    setRecorderOpen(true);
   };
 
-  // Convert raw media selector events to UI Base64 preview components
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // Shows the clip on the preview sheet, starting at the clip step.
+  const openClipSheet = (clip: File) => {
+    setFile(clip);
+    setClipUrl(URL.createObjectURL(clip));
+    setRecorderOpen(false);
+    setStep("clip");
+    setIsPopupOpen(true);
+  };
+
+  // Phone-camera fallback: check the length, then show the sheet.
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const selected = e.target.files?.[0];
     if (!selected) return;
 
-    setFile(selected);
+    try {
+      const duration = await getClipDuration(selected);
+      if (!Number.isFinite(duration) || duration > MAX_CLIP_SECONDS + CLIP_TOLERANCE) {
+        setReportError(`Masyadong mahaba ang video. Kuhanan ng hanggang ${MAX_CLIP_SECONDS} segundo lang.`);
+        return;
+      }
+    } catch {
+      setReportError("Hindi mabasa ang video. Subukan ulit.");
+      return;
+    }
 
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      setCapturedPhoto(reader.result as string);
-      setStep("photo");
-      setIsPopupOpen(true);
-    };
-    reader.readAsDataURL(selected);
+    openClipSheet(selected);
   };
 
-  const handleRetake = () => {
-    setCapturedPhoto(null);
-    setIsPopupOpen(false);
+  // Recorder fallback: the browser can't record in-app, so use the phone's camera.
+  const handleFallbackToInput = () => {
+    setRecorderOpen(false);
     if (fileInputRef.current) {
+      fileInputRef.current.value = "";
       fileInputRef.current.click();
     }
   };
 
-  const handleCancel = () => {
+  const handleRetake = () => {
+    setClipUrl(null);
     setIsPopupOpen(false);
-    setStep("photo");
-    setCapturedPhoto(null);
+    setRecorderOpen(true);
+  };
+
+  const handleCancel = () => {
+    setRecorderOpen(false);
+    setIsPopupOpen(false);
+    setStep("clip");
+    setClipUrl(null);
     setFile(null);
     setDescription("");
     setPin(null);
@@ -355,23 +404,23 @@ export default function ReportingDashboard() {
         return;
       }
 
-      // Upload the photo using the File object, not the base64 preview
+      // Upload the clip using the File object, not the preview URL
       if (result.isNewRequest && file && file.size > 0 && result.emergencyId && result.residentId) {
         const supabase = createClient();
-        const fileExt = file.name.split(".").pop() || "jpg";
+        const fileExt = file.name.split(".").pop()?.toLowerCase() || "mp4";
         const filePath = `${result.residentId}/${Date.now()}.${fileExt}`;
 
         const { data: uploadData, error: uploadError } = await supabase.storage
-          .from("emergency-photos")
+          .from("emergency-clips")
           .upload(filePath, file, {
-            contentType: file.type || "image/jpeg",
+            contentType: file.type || "video/mp4",
             upsert: false,
           });
 
         if (uploadError) {
-          console.error("Photo upload failed:", uploadError.message);
+          console.error("Clip upload failed:", uploadError.message);
         } else if (uploadData) {
-          await attachEmergencyPhoto(result.emergencyId, uploadData.path);
+          await attachEmergencyClip(result.emergencyId, uploadData.path);
         }
       }
 
@@ -421,21 +470,30 @@ export default function ReportingDashboard() {
     await logout("resident");
   };
 
-  const stepIndex = step === "photo" ? 0 : step === "notes" ? 1 : 2;
+  const stepIndex = step === "clip" ? 0 : step === "notes" ? 1 : 2;
 
   return (
     <div className="h-dvh overflow-y-auto overscroll-contain flex justify-center text-[#0a0a0a] bg-white motion-reduce:transition-none relative">
       <div className="w-full max-w-105 min-h-max px-[1.4rem] pb-8 flex flex-col relative">
 
-        {/* Native HTML Media Capture Hook Node */}
+        {/* Phone-camera fallback input, used only when in-app recording isn't available */}
         <input
           type="file"
           ref={fileInputRef}
-          accept="image/*"
+          accept="video/*"
           capture="environment"
           className="hidden"
           onChange={handleFileChange}
         />
+
+        {/* In-app 5-second clip recorder */}
+        {recorderOpen && (
+          <ClipRecorder
+            onCapture={openClipSheet}
+            onCancel={handleCancel}
+            onFallback={handleFallbackToInput}
+          />
+        )}
 
         {/* Header Block with Dropdown */}
         <header className="relative pt-4 z-10" ref={menuRef}>
@@ -705,7 +763,7 @@ export default function ReportingDashboard() {
           </div>
         )}
 
-        {/* STEP SHEET: photo → notes → where */}
+        {/* STEP SHEET: clip → notes → where */}
         {isPopupOpen && step !== "map" && (
           <div className="absolute inset-0 bg-black/50 backdrop-blur-xs flex items-end justify-center z-50">
             <div className="w-full max-h-[92dvh] overflow-y-auto bg-white rounded-t-4xl px-6 pt-3 pb-6 shadow-[0_-8px_32px_rgba(0,0,0,0.15)] flex flex-col gap-5 border-t border-zinc-100 max-w-105">
@@ -729,15 +787,24 @@ export default function ReportingDashboard() {
                 </p>
               )}
 
-              {/* STEP 1: PHOTO */}
-              {step === "photo" && (
+              {/* STEP 1: CLIP */}
+              {step === "clip" && (
                 <>
                   <h3 className="text-center text-[1.25rem] font-extrabold tracking-tight text-black">
-                    Litrato ng emergency
+                    Video ng emergency
                   </h3>
-                  {capturedPhoto && (
+                  {clipUrl && (
                     <div className="w-full overflow-hidden rounded-3xl border border-zinc-100 bg-zinc-50 shadow-xs">
-                      <img src={capturedPhoto} alt="Litrato ng emergency" className="h-auto max-h-[46vh] w-full object-contain" />
+                      <video
+                        src={clipUrl}
+                        aria-label="Video ng emergency"
+                        controls
+                        autoPlay
+                        muted
+                        loop
+                        playsInline
+                        className="h-auto max-h-[46vh] w-full object-contain"
+                      />
                     </div>
                   )}
                   <button
@@ -745,7 +812,7 @@ export default function ReportingDashboard() {
                     onClick={handleRetake}
                     className="self-center text-xs font-bold text-zinc-500 underline"
                   >
-                    Palitan ang litrato
+                    Palitan ang video
                   </button>
                   <button
                     type="button"
@@ -781,7 +848,7 @@ export default function ReportingDashboard() {
                   <div className="grid grid-cols-[1fr_2fr] gap-3">
                     <button
                       type="button"
-                      onClick={() => setStep("photo")}
+                      onClick={() => setStep("clip")}
                       className="rounded-[18px] border border-zinc-300 py-4 font-bold text-zinc-800"
                     >
                       Balik
