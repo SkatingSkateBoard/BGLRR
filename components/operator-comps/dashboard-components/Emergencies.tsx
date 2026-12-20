@@ -37,8 +37,9 @@ const CallMap = dynamic(() => import("@/components/call/call-map"), {
 });
 
 // Confirm this matches your Supabase storage bucket name.
-const EMERGENCY_PHOTO_BUCKET = "emergency-photos";
-const PHOTO_URL_TTL_SEC = 3600;
+// The bucket is private, so clips are opened with signed URLs.
+const EMERGENCY_CLIP_BUCKET = "emergency-clips";
+const CLIP_URL_TTL_SEC = 3600;
 
 const mainScreenClass = `
     grid grid-cols-1 grid-rows-1 w-full h-full items-center justify-center p-6 gap-7
@@ -123,8 +124,8 @@ export function EmergenciesScreen() {
   );
   const [summaryLoading, setSummaryLoading] = React.useState(false);
 
-  const [photoUrl, setPhotoUrl] = React.useState<string | null>(null);
-  const [showPhoto, setShowPhoto] = React.useState(false);
+  const [clipUrl, setClipUrl] = React.useState<string | null>(null);
+  const [showClip, setShowClip] = React.useState(false);
   const [focus, setFocus] = React.useState<MapFocus | null>(null);
 
   const [fitCount, setFitCount] = React.useState(MAX_ITEMS_PER_PAGE);
@@ -305,31 +306,31 @@ export function EmergenciesScreen() {
     none: "No resident location yet",
   };
 
-  // ---- Photo (signed for the operator, loaded only when a row is selected) --
+  // ---- Clip (signed for the operator, loaded only when a row is selected) ---
   React.useEffect(() => {
-    setPhotoUrl(null);
-    setShowPhoto(false);
+    setClipUrl(null);
+    setShowClip(false);
     if (selectedId === null) return;
 
     let cancelled = false;
     (async () => {
       const { data: req, error } = await supabase
         .from("tbl_emergency_req")
-        .select("photo_emergency")
+        .select("emergency_clip")
         .eq("id", selectedId)
         .single();
 
-      if (error || !req?.photo_emergency) return;
+      if (error || !req?.emergency_clip) return;
 
       const { data, error: signError } = await supabase.storage
-        .from(EMERGENCY_PHOTO_BUCKET)
-        .createSignedUrl(req.photo_emergency, PHOTO_URL_TTL_SEC);
+        .from(EMERGENCY_CLIP_BUCKET)
+        .createSignedUrl(req.emergency_clip, CLIP_URL_TTL_SEC);
 
       if (signError) {
-        console.error("Could not sign emergency photo:", signError.message);
+        console.error("Could not sign emergency clip:", signError.message);
         return;
       }
-      if (!cancelled) setPhotoUrl(data?.signedUrl ?? null);
+      if (!cancelled) setClipUrl(data?.signedUrl ?? null);
     })();
 
     return () => {
@@ -560,13 +561,13 @@ export function EmergenciesScreen() {
               </button>
               <button
                 className={`${providedButtonClass} h-full flex items-center px-4`}
-                onClick={() => setShowPhoto(true)}
-                disabled={!photoUrl}
+                onClick={() => setShowClip(true)}
+                disabled={!clipUrl}
                 title={
-                  photoUrl ? "View emergency photo" : "No photo for this request"
+                  clipUrl ? "Play emergency clip" : "No clip for this request"
                 }
               >
-                <DynamicIcon name="image" strokeWidth={2.0} />
+                <DynamicIcon name="video" strokeWidth={2.0} />
               </button>
             </div>
 
@@ -606,11 +607,11 @@ export function EmergenciesScreen() {
         </div>
       </div>
 
-      {showPhoto && photoUrl && (
+      {showClip && clipUrl && (
         <div
           role="dialog"
           aria-modal="true"
-          onClick={() => setShowPhoto(false)}
+          onClick={() => setShowClip(false)}
           className="fixed inset-0 z-[2000] flex items-center justify-center bg-black/70 p-6"
         >
           <div
@@ -619,15 +620,18 @@ export function EmergenciesScreen() {
           >
             <button
               type="button"
-              onClick={() => setShowPhoto(false)}
+              onClick={() => setShowClip(false)}
               className="absolute -top-10 right-0 text-sm font-semibold text-white hover:underline"
             >
               Close
             </button>
-            <img
-              src={photoUrl}
-              alt="Emergency photo"
-              className="max-h-[80vh] max-w-full rounded-lg bg-white object-contain"
+            <video
+              src={clipUrl}
+              aria-label="Emergency clip"
+              controls
+              autoPlay
+              playsInline
+              className="max-h-[80vh] max-w-full rounded-lg bg-black object-contain"
             />
           </div>
         </div>
