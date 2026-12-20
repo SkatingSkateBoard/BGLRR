@@ -607,31 +607,34 @@ export function EmergenciesScreen() {
         </div>
       </div>
 
-      {showClip && clipUrl && (
+            {showClip && clipUrl && (
         <div
           role="dialog"
           aria-modal="true"
+          aria-label="Emergency clip"
           onClick={() => setShowClip(false)}
-          className="fixed inset-0 z-[2000] flex items-center justify-center bg-black/70 p-6"
+          className="fixed inset-0 z-[2000] flex items-center justify-center bg-transparent p-6"
         >
           <div
-            className="relative max-h-full max-w-3xl"
+            className="relative w-full max-w-3xl rounded-2xl border border-zinc-200 bg-white p-4 shadow-[0_20px_50px_rgba(0,0,0,0.25)]"
             onClick={(e) => e.stopPropagation()}
           >
-            <button
-              type="button"
-              onClick={() => setShowClip(false)}
-              className="absolute -top-10 right-0 text-sm font-semibold text-white hover:underline"
-            >
-              Close
-            </button>
+            <div className="mb-3 flex items-center justify-between">
+              <p className="text-sm font-semibold text-gray-700">Emergency clip</p>
+              <button
+                type="button"
+                onClick={() => setShowClip(false)}
+                className="rounded-md px-3 py-1 text-sm font-semibold text-gray-500 hover:bg-gray-200 hover:text-gray-800"
+              >
+                Close
+              </button>
+            </div>
             <video
               src={clipUrl}
-              aria-label="Emergency clip"
               controls
               autoPlay
               playsInline
-              className="max-h-[80vh] max-w-full rounded-lg bg-black object-contain"
+              className="max-h-[70vh] w-full rounded-xl object-contain"
             />
           </div>
         </div>
