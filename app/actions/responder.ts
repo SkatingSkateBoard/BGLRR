@@ -206,60 +206,41 @@ export async function getStandbyAndActiveEmergencies(): Promise<
 }
 
 /**
- * Atomically claims an on-standby emergency. The UPDATE only matches while the
- * row is still on-standby and unassigned, so two responders racing for the same
- * emergency cannot both succeed.
+ * Joins an emergency through the respond_to_incident RPC. The database decides
+ * the role: true means this responder is the Lead (tbl_emergency_req.responder_id),
+ * false means they joined as a Backup (a row in tbl_emergency_responders).
+ * The responder ID always comes from the session, never from the client.
  */
-export async function claimEmergency(
+export async function claimOrAssist(
   emergencyId: number
-): Promise<ActionResult<{ emergency: EmergencyRow }>> {
+): Promise<ActionResult<{ isLead: boolean; emergencyId: number }>> {
   const ctx = await requireResponder();
   if (!ctx.ok) return { success: false, error: ctx.error };
   const { responderId } = ctx;
   const admin = createAdminClient();
 
-  // One active assignment per responder.
-  const { count, error: countErr } = await admin
-    .from('tbl_emergency_req')
-    .select('id', { count: 'exact', head: true })
-    .eq('responder_id', responderId)
-    .eq('status', 'resolving');
+  const { data, error } = await admin.rpc('respond_to_incident', {
+    p_emergency_req_id: emergencyId,
+    p_responder_id: responderId,
+  });
 
-  if (countErr) return { success: false, error: countErr.message };
-  if ((count ?? 0) > 0) {
-    return {
-      success: false,
-      error: 'You already have an active emergency. Resolve it before claiming another.',
-    };
+    if (error) {
+    // Two different unique rules can fire here; check which one by name.
+    if (error.message.includes('one_active_incident_per_responder')) {
+      return {
+        success: false,
+        error: 'You already have an active incident. Clear it before joining another.',
+      };
+    }
+    return { success: false, error: error.message };
   }
 
-  const now = new Date().toISOString();
-  const { data, error } = await admin
-    .from('tbl_emergency_req')
-    .update({
-      status: 'resolving',
-      responder_id: responderId,
-      active_at: now,
-      updated_at: now,
-    })
-    .eq('id', emergencyId)
-    .eq('status', 'on-standby')
-    .is('responder_id', null)
-    .select(EMERGENCY_FIELDS)
-    .maybeSingle();
-
-  if (error) return { success: false, error: error.message };
-  if (!data) {
-    return {
-      success: false,
-      error: 'This emergency was already claimed or is no longer on standby.',
-    };
+  if (typeof data !== 'boolean') {
+    return { success: false, error: 'Unexpected response from dispatch.' };
   }
-
-  const [signed] = await signPhotoUrls([data as unknown as EmergencyRow]);
 
   revalidatePath(DASHBOARD_PATH);
-  return { success: true, emergency: signed };
+  return { success: true, isLead: data, emergencyId };
 }
 
 /**

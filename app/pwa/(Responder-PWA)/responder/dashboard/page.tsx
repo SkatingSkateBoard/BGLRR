@@ -9,7 +9,7 @@ import { useRouter } from 'next/navigation';
 import { createClient } from '@/utils/supabase/client';
 import { savePushSubscription } from '@/app/actions/notify';
 import {
-  claimEmergency,
+  claimOrAssist,
   getAssignmentDetails,
   getStandbyAndActiveEmergencies,
   resolveEmergency,
@@ -282,15 +282,20 @@ export default function ResponderDashboardPage() {
     }
   };
 
-  const handleClaim = async (id: number) => {
+    const handleClaim = async (id: number) => {
     setBusyId(id);
     setBanner(null);
-    const res = await claimEmergency(id);
-    setBanner(
-      res.success
-        ? { type: 'success', text: `You claimed Emergency #${id}. Your location is now shared with the resident.` }
-        : { type: 'error', text: res.error }
-    );
+    const res = await claimOrAssist(id);
+    if (res.success) {
+      setBanner({
+        type: 'success',
+        text: res.isLead
+          ? `You claimed Emergency #${id}. Your location is now shared with the resident.`
+          : `You joined Emergency #${id} as a backup. Backup map coming in the next step.`,
+      });
+    } else {
+      setBanner({ type: 'error', text: res.error });
+    }
     await load();
     setBusyId(null);
   };
