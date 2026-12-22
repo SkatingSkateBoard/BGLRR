@@ -7,6 +7,7 @@ import { operatorOrResponderLogin } from "@/app/actions/auth";
 import { useState, useEffect } from "react";
 import type { FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import IosLocationNotice from '@/components/responder-comps/ios-notify';
 
 export default function ResponderLoginPage() {
   const router = useRouter();
@@ -55,6 +56,7 @@ export default function ResponderLoginPage() {
 
   return (
     <main className="fixed left-0 top-0 h-lvh w-screen bg-white overflow-hidden">
+      <IosLocationNotice />
       <div
         className="absolute left-0 top-0 h-lvh w-full"
         style={{ height: bgHeight }}

@@ -48,6 +48,13 @@ export type AssignmentDetails = {
   resident: { name: string; contact: string | null } | null;
 };
 
+export type MyIncident = {
+  emergency: EmergencyRow;
+  role: 'lead' | 'backup';
+  myStatus: 'en_route' | 'on_scene';
+  arrivedAt: string | null;
+};
+
 export async function getAssignmentDetails(
   emergencyId: number
 ): Promise<ActionResult<{ details: AssignmentDetails }>> {
@@ -166,43 +173,83 @@ async function signPhotoUrls<T extends { photo_emergency: string | null }>(
 }
 
 /**
- * Standby queue (unclaimed, on-standby) plus this responder's current
- * 'resolving' assignment, if any. Photos are returned as signed URLs.
+ * Everything the responder dashboard needs in one call:
+ * - standby: unclaimed incidents this responder can lead
+ * - assistable: claimed incidents this responder can join as a backup
+ * - mine: the one active incident this responder is on, with their role
+ * While a responder is on an incident, the standby and assistable lists are empty.
  */
-export async function getStandbyAndActiveEmergencies(): Promise<
-  ActionResult<{ standby: EmergencyRow[]; active: EmergencyRow | null }>
+export async function getResponderDashboard(): Promise<
+  ActionResult<{ standby: EmergencyRow[]; assistable: EmergencyRow[]; mine: MyIncident | null }>
 > {
   const ctx = await requireResponder();
   if (!ctx.ok) return { success: false, error: ctx.error };
-  const { supabase, responderId } = ctx;
+  const { responderId } = ctx;
+  const admin = createAdminClient();
 
-  const [standbyRes, activeRes] = await Promise.all([
-    supabase
+  // Which incident, if any, is this responder on right now?
+  const { data: joinRow, error: joinErr } = await admin
+    .from('tbl_emergency_responders')
+    .select('emergency_req_id, status, arrived_at')
+    .eq('responder_id', responderId)
+    .in('status', ['en_route', 'on_scene'])
+    .maybeSingle();
+
+  if (joinErr) return { success: false, error: joinErr.message };
+
+  const [standbyRes, assistRes, mineRes] = await Promise.all([
+    admin
       .from('tbl_emergency_req')
       .select(EMERGENCY_FIELDS)
       .eq('status', 'on-standby')
       .is('responder_id', null)
       .order('created_at', { ascending: false }),
-    supabase
+    admin
       .from('tbl_emergency_req')
       .select(EMERGENCY_FIELDS)
       .eq('status', 'resolving')
-      .eq('responder_id', responderId)
-      .maybeSingle(),
+      .not('responder_id', 'is', null)
+      .order('created_at', { ascending: false }),
+    joinRow
+      ? admin
+          .from('tbl_emergency_req')
+          .select(EMERGENCY_FIELDS)
+          .eq('id', joinRow.emergency_req_id)
+          .maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
   ]);
 
-  const err = standbyRes.error ?? activeRes.error;
+  const err = standbyRes.error ?? assistRes.error ?? mineRes.error;
   if (err) return { success: false, error: err.message };
 
-  const standby = await signPhotoUrls((standbyRes.data ?? []) as unknown as EmergencyRow[]);
+  const myEmergency = (mineRes.data as unknown as EmergencyRow | null) ?? null;
+  let mine: MyIncident | null = null;
 
-  let active: EmergencyRow | null = null;
-  if (activeRes.data) {
-    const [signedActive] = await signPhotoUrls([activeRes.data as unknown as EmergencyRow]);
-    active = signedActive;
+  if (joinRow && myEmergency && myEmergency.status === 'resolving') {
+    const [signed] = await signPhotoUrls([myEmergency]);
+    mine = {
+      emergency: signed,
+      role: myEmergency.responder_id === responderId ? 'lead' : 'backup',
+      myStatus: joinRow.status as 'en_route' | 'on_scene',
+      arrivedAt: joinRow.arrived_at ?? null,
+    };
   }
 
-  return { success: true, standby, active };
+  // One incident at a time: hide the lists while this responder is on one.
+  if (mine) {
+    return { success: true, standby: [], assistable: [], mine };
+  }
+
+  const assistableRows = ((assistRes.data ?? []) as unknown as EmergencyRow[]).filter(
+    (r) => r.responder_id !== responderId
+  );
+
+  const [standby, assistable] = await Promise.all([
+    signPhotoUrls((standbyRes.data ?? []) as unknown as EmergencyRow[]),
+    signPhotoUrls(assistableRows),
+  ]);
+
+  return { success: true, standby, assistable, mine: null };
 }
 
 /**
@@ -224,7 +271,7 @@ export async function claimOrAssist(
     p_responder_id: responderId,
   });
 
-    if (error) {
+  if (error) {
     // Two different unique rules can fire here; check which one by name.
     if (error.message.includes('one_active_incident_per_responder')) {
       return {
@@ -245,7 +292,8 @@ export async function claimOrAssist(
 
 /**
  * Mints a LiveKit token for the responder, but only if this responder is
- * currently assigned to the emergency and it is still 'resolving'.
+ * currently the lead on the emergency and it is still 'resolving'.
+ * Backups never get a token.
  */
 export async function getResponderCallToken(
   emergencyId: number
@@ -266,7 +314,7 @@ export async function getResponderCallToken(
   if (!data) {
     return {
       success: false,
-      error: 'You are not assigned to this emergency, or it is no longer active.',
+      error: 'You are not the lead on this emergency, or it is no longer active.',
     };
   }
 
@@ -296,10 +344,10 @@ export async function getResponderCallToken(
 }
 
 /**
- * Saves the responder's notes, optionally uploads a scene photo, and marks their
- * own assigned emergency as resolved. Setting status to 'resolved' is what ends
+ * Saves the lead's notes, optionally uploads a scene photo, and marks the emergency
+ * as resolved. Only the lead can resolve. Setting status to 'resolved' is what ends
  * the resident's call, so it runs last: if an earlier step fails, the call stays
- * active and the responder can retry.
+ * active and the lead can retry.
  */
 export async function resolveEmergency(
   emergencyId: number,
@@ -328,7 +376,7 @@ export async function resolveEmergency(
   const admin = createAdminClient();
   const now = new Date().toISOString();
 
-  // 1. Ownership check: this responder must hold this active emergency.
+  // 1. Ownership check: this responder must be the lead on this active emergency.
   const { data: owned, error: ownErr } = await admin
     .from('tbl_emergency_req')
     .select('id')
@@ -341,7 +389,7 @@ export async function resolveEmergency(
   if (!owned) {
     return {
       success: false,
-      error: 'This emergency is not assigned to you or is no longer active.',
+      error: 'This emergency is not assigned to you as lead or is no longer active.',
     };
   }
 
@@ -380,7 +428,7 @@ export async function resolveEmergency(
     return { success: false, error: 'No result record found for this emergency.' };
   }
 
-  // 4. End the resident's call last.
+  // 4. End the resident's call.
   const { error: reqErr } = await admin
     .from('tbl_emergency_req')
     .update({ status: 'resolved', updated_at: now })
@@ -390,14 +438,67 @@ export async function resolveEmergency(
 
   if (reqErr) return { success: false, error: reqErr.message };
 
+  // 5. Clear everyone still on the incident. The emergency is already resolved,
+  // so a failure here is logged instead of shown as an error the lead would retry.
+  const { error: clearErr } = await admin
+    .from('tbl_emergency_responders')
+    .update({ status: 'cleared', cleared_at: now })
+    .eq('emergency_req_id', emergencyId)
+    .in('status', ['en_route', 'on_scene']);
+
+  if (clearErr) {
+    console.error('[resolveEmergency] failed to clear responders:', clearErr.message);
+  }
+
   revalidatePath(DASHBOARD_PATH);
   return { success: true, resolvedPhoto };
 }
 
 /**
+ * Lets a backup step back from an incident. The lead can't abort: they stay
+ * until the emergency is resolved. arrived_at is left as it was, so it stays
+ * null if the backup never arrived.
+ */
+export async function abortAssignment(emergencyId: number): Promise<ActionResult> {
+  const ctx = await requireResponder();
+  if (!ctx.ok) return { success: false, error: ctx.error };
+  const { responderId } = ctx;
+  const admin = createAdminClient();
+
+  const { data: req, error: reqErr } = await admin
+    .from('tbl_emergency_req')
+    .select('responder_id')
+    .eq('id', emergencyId)
+    .maybeSingle();
+
+  if (reqErr) return { success: false, error: reqErr.message };
+  if (req?.responder_id === responderId) {
+    return {
+      success: false,
+      error: 'The lead responder cannot abort. Stay on the call until the emergency is resolved.',
+    };
+  }
+
+  const { data, error } = await admin
+    .from('tbl_emergency_responders')
+    .update({ status: 'aborted', cleared_at: new Date().toISOString() })
+    .eq('emergency_req_id', emergencyId)
+    .eq('responder_id', responderId)
+    .in('status', ['en_route', 'on_scene'])
+    .select('id')
+    .maybeSingle();
+
+  if (error) return { success: false, error: error.message };
+  if (!data) return { success: false, error: 'You are not on an active incident.' };
+
+  revalidatePath(DASHBOARD_PATH);
+  return { success: true };
+}
+
+/**
  * Driving route from the responder's position to the resident's pin.
  * Calculated on the server so the ORS API key never reaches the browser.
- * Only the assigned responder of a 'resolving' emergency can request it.
+ * Only the lead of a 'resolving' emergency can request it.
  */
 export async function getRouteToResident(
   emergencyId: number,
@@ -430,7 +531,7 @@ export async function getRouteToResident(
   if (!data) {
     return {
       success: false,
-      error: 'You are not assigned to this emergency, or it is no longer active.',
+      error: 'You are not the lead on this emergency, or it is no longer active.',
     };
   }
 
