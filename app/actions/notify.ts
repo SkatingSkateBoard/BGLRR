@@ -2,7 +2,7 @@
 
 import * as webpush from 'web-push';
 import { createAdminClient, createClient } from '@/utils/supabase/server';
-
+import { notifyFcmResponders } from '@/lib/push/notify-responders';
 export interface EmergencyReqInput {
   id: number | string;
   category?: string;
@@ -32,6 +32,7 @@ export async function notifyResponders(emergency: EmergencyReqInput) {
   if (error || !rows?.length) {
     return { success: false, sentCount: 0, error: error?.message };
   }
+  await notifyFcmResponders(emergency);
 
   const categoryLabel = emergency.category
     ? emergency.category.toUpperCase()
@@ -44,7 +45,7 @@ export async function notifyResponders(emergency: EmergencyReqInput) {
       ? `"${emergency.resident_description}" — Tap to claim now.`
       : 'New emergency on standby — Tap to claim now.',
     emergencyId: emergency.id,
-    url: `/pwa/responder/dashboard}`,
+    url: `/pwa/responder/dashboard`,
   });
 
   let sentCount = 0;

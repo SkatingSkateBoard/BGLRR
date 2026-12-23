@@ -1,0 +1,45 @@
+// lib/push/notify-fcm-responders.ts
+// Sends the standby alarm to every Android responder.
+
+import { createAdminClient } from '@/utils/supabase/server';
+import { channelForCategory } from '@/lib/push/channels';
+import { sendAlarm } from '@/lib/push/fcm';
+
+export async function notifyFcmResponders(emergency: {
+  id: number | string;
+  category?: string;
+  resident_description?: string;
+}) {
+  try {
+    const admin = createAdminClient();
+    const { data: rows, error } = await admin
+      .from('tbl_fcm_tokens')
+      .select('token')
+      .eq('role', 'responder');
+
+    if (error || !rows?.length) return { sent: 0 };
+
+    const label = (emergency.category || 'emergency').toUpperCase();
+    const { sent, dead } = await sendAlarm(
+      rows.map((r) => r.token as string),
+      {
+        channelId: channelForCategory(emergency.category),
+        title: `🚨 [${label}] Request #${emergency.id}`,
+        body: emergency.resident_description
+          ? `"${emergency.resident_description}" — Tap to claim now.`
+          : 'New emergency on standby — Tap to claim now.',
+        data: {
+          type: 'emergency',
+          emergencyId: String(emergency.id),
+          url: '/pwa/responder/dashboard',
+        },
+      }
+    );
+
+    if (dead.length) await admin.from('tbl_fcm_tokens').delete().in('token', dead);
+    return { sent };
+  } catch (err) {
+    console.error('[notifyFcmResponders]', err);
+    return { sent: 0 };
+  }
+}

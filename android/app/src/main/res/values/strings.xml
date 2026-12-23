@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">BGLRR Responder</string>
+    <string name="title_activity_main">BGLRR Responder</string>
+    <string name="package_name">ph.bglrr.responder</string>
+    <string name="custom_url_scheme">ph.bglrr.responder</string>
+</resources>

@@ -24,6 +24,7 @@ import NotesPanel from '@/components/call/notes-panel';
 import ResponderLocationShare from '@/components/responder-comps/responder-location';
 import TeamLocationShare from '@/components/responder-comps/team-location-share';
 import IosLocationNotice from '@/components/responder-comps/ios-notify';
+import NativePush from '@/components/responder-comps/native-push';
 
 type Banner = { type: 'success' | 'error'; text: string } | null;
 type PushStatus = 'checking' | 'subscribed' | 'unsubscribed' | 'denied' | 'unsupported' | 'insecure';
@@ -389,6 +390,7 @@ export default function ResponderDashboardPage() {
       </header>
 
       <main className="flex flex-1 flex-col gap-4 overflow-auto p-4 pb-40">
+        <NativePush />
         <IosLocationNotice />
         {/* Dispatch alerts: push subscription for this device */}
         <section className="space-y-3 rounded-3xl border border-slate-200 bg-white p-4 shadow-sm">
