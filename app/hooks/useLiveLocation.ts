@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
+import { NATIVE_FIX_EVENT } from '@/lib/native-gps';
 
 export type LatLng = { lat: number; lng: number };
 export type Role = 'resident' | 'responder';
@@ -318,6 +319,13 @@ export function useLiveLocations(
           )
         : null;
 
+    const onNativeFix = (e: Event) => {
+      const d = (e as CustomEvent<Fix>).detail;
+      latest = { lat: d.lat, lng: d.lng };
+      setMine(latest);
+    };
+    window.addEventListener(NATIVE_FIX_EVENT, onNativeFix);
+
     const timer = setInterval(() => {
       if (closed || !entry.ready) return;
       sendFix();
@@ -326,6 +334,7 @@ export function useLiveLocations(
 
     return () => {
       closed = true;
+      window.removeEventListener(NATIVE_FIX_EVENT, onNativeFix);
       log(`cleanup ${role} instance=${instanceId}`);
       pushRef.current = null;
       clearInterval(timer);

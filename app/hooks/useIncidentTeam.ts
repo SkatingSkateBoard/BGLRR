@@ -8,7 +8,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
-
+import { NATIVE_FIX_EVENT } from '@/lib/native-gps';
 export type TeamFix = { lat: number; lng: number; accuracy: number | null; ts: number };
 export type TeamPositions = Record<number, TeamFix>;
 
@@ -99,6 +99,13 @@ export function useIncidentTeam(
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
     );
 
+     const onNativeFix = (e: Event) => {
+      const fix = (e as CustomEvent<TeamFix>).detail;
+      latestRef.current = fix;
+      setMe(fix);
+    };
+    window.addEventListener(NATIVE_FIX_EVENT, onNativeFix);
+
     const timer = setInterval(() => {
       const fix = latestRef.current;
       const channel = channelRef.current;
@@ -116,6 +123,7 @@ export function useIncidentTeam(
 
     return () => {
       navigator.geolocation.clearWatch(watchId);
+      window.removeEventListener(NATIVE_FIX_EVENT, onNativeFix);
       clearInterval(timer);
     };
   }, [responderId]);

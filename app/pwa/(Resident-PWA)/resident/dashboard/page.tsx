@@ -6,6 +6,8 @@ import { isResidentVerified } from "@/app/actions/auth";
 import { getActiveEmergencyCall } from "@/app/actions/resident";
 import ReportingDashboard from "@/components/resident-comps/reporting-page";
 import { ResidentPushBanner } from "@/components/resident-comps/resident-push-banner";
+import NativePush from "@/components/responder-comps/native-push";
+import NativeGps from "@/components/responder-comps/native-gps";
 
 type VerificationStatus = "verified" | "pending" | "rejected" | null;
 
@@ -129,6 +131,8 @@ export default function ReportingPage() {
 
   return (
     <>
+      <NativePush />
+      <NativeGps />
       <ResidentPushBanner />
       <ReportingDashboard />
     </>
