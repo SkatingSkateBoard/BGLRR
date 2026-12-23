@@ -9,6 +9,7 @@ import { createClient } from "@/utils/supabase/client";
 import type { LatLng, FlyTarget } from "./report-map";
 import { searchPlaces, type GeoResult } from "@/lib/geocode";
 import { ClipRecorder } from "./clip-recorder";
+import { getDeviceToken } from "@/lib/native-push-token";
 
 const ReportMap = dynamic(() => import("./report-map"), {
   ssr: false,
@@ -467,7 +468,7 @@ export default function ReportingDashboard() {
 
   const handleLogout = async () => {
     setIsMenuOpen(false);
-    await logout("resident");
+    await logout('responder', getDeviceToken() ?? undefined);
   };
 
   const stepIndex = step === "clip" ? 0 : step === "notes" ? 1 : 2;

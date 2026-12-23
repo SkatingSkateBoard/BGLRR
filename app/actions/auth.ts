@@ -4,8 +4,23 @@ import { redirect } from "next/navigation";
 import { createClient, createAdminClient } from "@/utils/supabase/server";
 
 type Role = 'operator' | 'resident' | 'responder' | 'admin'
-export async function logout(role?: Role) {
+
+export async function logout(role?: Role, fcmToken?: string) {
   const supabase = await createClient();
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  // Remove only this phone's token. Browser logouts pass no token, so nothing is deleted.
+  if (user && fcmToken) {
+    const admin = createAdminClient();
+    await admin
+      .from("tbl_fcm_tokens")
+      .delete()
+      .eq("token", fcmToken)
+      .eq("user_id", user.id);
+  }
 
   await supabase.auth.signOut();
 

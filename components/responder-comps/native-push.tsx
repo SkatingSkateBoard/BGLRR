@@ -10,6 +10,7 @@ import { PushNotifications } from '@capacitor/push-notifications';
 import { saveFcmToken } from '@/app/actions/fcm';
 import { CHANNELS, ANNOUNCEMENT_CHANNEL } from '@/lib/push/channels';
 import { AlarmChannels } from '@/lib/native-alarm-channels';
+import { setDeviceToken } from '@/lib/native-push-token';
 
 export default function NativePush() {
   useEffect(() => {
@@ -26,6 +27,7 @@ export default function NativePush() {
       });
 
       const handle = await PushNotifications.addListener('registration', (t) => {
+        setDeviceToken(t.value);
         saveFcmToken(t.value);
       });
       removeListener = () => handle.remove();
