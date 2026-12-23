@@ -9,14 +9,14 @@ import { AccessToken } from 'livekit-server-sdk';
 import { createClient, createAdminClient } from '@/utils/supabase/server';
 
 const DASHBOARD_PATH = '/pwa/responder/dashboard';
-const PHOTO_BUCKET = 'emergency-photos';
+const CLIP_BUCKET = 'emergency-clips';
 const RESOLVED_BUCKET = 'resolved-photos';
 const SIGNED_URL_TTL = 60 * 60; // 1 hour
 const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
 const MAX_NOTES_LENGTH = 5000;
 
 const EMERGENCY_FIELDS =
-  'id, resident_id, category, status, resident_description, photo_emergency, current_latitude, current_longitude, created_at, active_at, updated_at, responder_id';
+  'id, resident_id, category, status, resident_description, emergency_clip, current_latitude, current_longitude, created_at, active_at, updated_at, responder_id';
 
 export type EmergencyRow = {
   id: number;
@@ -24,7 +24,7 @@ export type EmergencyRow = {
   category: string;
   status: string;
   resident_description: string | null;
-  photo_emergency: string | null;
+  emergency_clip: string | null;
   current_latitude: number | null;
   current_longitude: number | null;
   created_at: string;
@@ -41,7 +41,7 @@ type ResponderContext =
   | { ok: true; supabase: Awaited<ReturnType<typeof createClient>>; responderId: number }
   | { ok: false; error: string };
 
-const RESIDENT_FIELDS = 'id, first_name, middle_name,last_name, phone_number'; // replace with your real columns
+const RESIDENT_FIELDS = 'id, first_name, last_name, contact_number';
 
 export type AssignmentDetails = {
   operatorNotes: string | null;
@@ -129,36 +129,20 @@ async function requireResponder(): Promise<ResponderContext> {
 }
 
 /**
- * Converts a stored photo value into a bucket object path. Accepts either the
- * path itself or an older full URL that contains the bucket name.
+ * Replaces each row's emergency_clip path with a short-lived signed URL. Signing uses
+ * the admin client, so the bucket can stay private. Callers must run the responder
+ * check before calling this.
  */
-function toStoragePath(value: string): string {
-  const marker = `/${PHOTO_BUCKET}/`;
-  const idx = value.indexOf(marker);
-  if (idx === -1) return value;
-  return value.slice(idx + marker.length).split('?')[0];
-}
-
-/**
- * Replaces each row's photo_emergency with a short-lived signed URL. Signing uses
- * the admin client, so the bucket can stay private with no storage policy. Callers
- * must run the responder check before calling this.
- */
-async function signPhotoUrls<T extends { photo_emergency: string | null }>(
-  rows: T[]
-): Promise<T[]> {
-  const paths = rows.map((r) => (r.photo_emergency ? toStoragePath(r.photo_emergency) : null));
-  const toSign = [...new Set(paths.filter((p): p is string => !!p))];
-  if (toSign.length === 0) return rows;
+async function signClipUrls<T extends { emergency_clip: string | null }>(rows: T[]): Promise<T[]> {
+  const paths = [...new Set(rows.map((r) => r.emergency_clip).filter((p): p is string => !!p))];
+  if (paths.length === 0) return rows;
 
   const admin = createAdminClient();
-  const { data, error } = await admin.storage
-    .from(PHOTO_BUCKET)
-    .createSignedUrls(toSign, SIGNED_URL_TTL);
+  const { data, error } = await admin.storage.from(CLIP_BUCKET).createSignedUrls(paths, SIGNED_URL_TTL);
 
   if (error || !data) {
-    console.error('[signPhotoUrls] Failed to sign:', error?.message);
-    return rows.map((r) => ({ ...r, photo_emergency: null }));
+    console.error('[signClipUrls] Failed to sign:', error?.message);
+    return rows.map((r) => ({ ...r, emergency_clip: null }));
   }
 
   const signed = new Map<string, string>();
@@ -166,10 +150,10 @@ async function signPhotoUrls<T extends { photo_emergency: string | null }>(
     if (d.path && d.signedUrl) signed.set(d.path, d.signedUrl);
   }
 
-  return rows.map((r, i) => {
-    const p = paths[i];
-    return { ...r, photo_emergency: p ? signed.get(p) ?? null : null };
-  });
+  return rows.map((r) => ({
+    ...r,
+    emergency_clip: r.emergency_clip ? signed.get(r.emergency_clip) ?? null : null,
+  }));
 }
 
 /**
@@ -226,7 +210,7 @@ export async function getResponderDashboard(): Promise<
   let mine: MyIncident | null = null;
 
   if (joinRow && myEmergency && myEmergency.status === 'resolving') {
-    const [signed] = await signPhotoUrls([myEmergency]);
+    const [signed] = await signClipUrls([myEmergency]);
     mine = {
       emergency: signed,
       role: myEmergency.responder_id === responderId ? 'lead' : 'backup',
@@ -245,8 +229,8 @@ export async function getResponderDashboard(): Promise<
   );
 
   const [standby, assistable] = await Promise.all([
-    signPhotoUrls((standbyRes.data ?? []) as unknown as EmergencyRow[]),
-    signPhotoUrls(assistableRows),
+    signClipUrls((standbyRes.data ?? []) as unknown as EmergencyRow[]),
+    signClipUrls(assistableRows),
   ]);
 
   return { success: true, standby, assistable, mine: null };

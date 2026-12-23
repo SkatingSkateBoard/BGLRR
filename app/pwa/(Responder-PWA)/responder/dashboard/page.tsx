@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { Capacitor } from '@capacitor/core';
 import { createClient } from '@/utils/supabase/client';
 import { savePushSubscription } from '@/app/actions/notify';
 import {
@@ -89,6 +90,7 @@ export default function ResponderDashboardPage() {
 
   const [pushStatus, setPushStatus] = useState<PushStatus>('checking');
   const [subscribing, setSubscribing] = useState(false);
+  const [isNative, setIsNative] = useState(false);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const mineIdRef = useRef<number | null>(null);
@@ -142,6 +144,10 @@ export default function ResponderDashboardPage() {
       router.replace(`/pwa/responder/call/emergency-${mineId}`);
     }
   }, [mineId, mineRole, loading, router]);
+
+  useEffect(() => {
+    setIsNative(Capacitor.isNativePlatform());
+  }, []);
 
   // Initial load + push subscription state.
   useEffect(() => {
@@ -395,7 +401,8 @@ export default function ResponderDashboardPage() {
         <NativeGps />
         <NativePush />
         <IosLocationNotice />
-        {/* Dispatch alerts: push subscription for this device */}
+        {/* Dispatch alerts: web push for iPhone and browsers only. The Android app uses FCM. */}
+        {!isNative && (
         <section className="space-y-3 rounded-3xl border border-slate-200 bg-white p-4 shadow-sm">
           <div className="flex items-center justify-between">
             <div>
@@ -428,6 +435,7 @@ export default function ResponderDashboardPage() {
             <p className="text-xs text-red-600">Push alerts require HTTPS or localhost.</p>
           )}
         </section>
+        )}
 
         {banner && (
           <div
@@ -447,13 +455,13 @@ export default function ResponderDashboardPage() {
         ) : mine ? (
           <>
             {/* Both roles share GPS with the team (team map). */}
-           <TeamLocationShare
-            key={`team-${mine.emergency.id}`}
-            emergencyId={mine.emergency.id}
-            myStatus={mine.myStatus}
-            incidentLat={mine.emergency.current_latitude}
-            incidentLng={mine.emergency.current_longitude}
-          />
+            <TeamLocationShare
+              key={`team-${mine.emergency.id}`}
+              emergencyId={mine.emergency.id}
+              myStatus={mine.myStatus}
+              incidentLat={mine.emergency.current_latitude}
+              incidentLng={mine.emergency.current_longitude}
+            />
             {/* NOTE: only the lead shares GPS into the call channel. Backups must never run this. */}
             {mine.role === 'lead' && (
               <ResponderLocationShare key={`call-${mine.emergency.id}`} emergencyId={mine.emergency.id} />
@@ -507,6 +515,20 @@ export default function ResponderDashboardPage() {
         </div>
       )}
     </div>
+  );
+}
+
+/* ----------------------------- Clip player ---------------------------------- */
+
+function ClipPlayer({ src }: { src: string }) {
+  return (
+    <video
+      src={src}
+      controls
+      playsInline
+      preload="metadata"
+      className="max-h-64 w-full rounded-2xl bg-black"
+    />
   );
 }
 
@@ -569,14 +591,7 @@ function LeadAssignment({
         </p>
       </div>
 
-      {emergency.photo_emergency && (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={emergency.photo_emergency}
-          alt="Emergency photo"
-          className="h-40 w-full rounded-2xl object-cover"
-        />
-      )}
+      {emergency.emergency_clip && <ClipPlayer src={emergency.emergency_clip} />}
 
       {/* Resident location: the pin from the resident's device, not yours */}
       {coords && (
@@ -655,14 +670,7 @@ function BackupAssignment({
         </p>
       </div>
 
-      {emergency.photo_emergency && (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={emergency.photo_emergency}
-          alt="Emergency photo"
-          className="h-40 w-full rounded-2xl object-cover"
-        />
-      )}
+      {emergency.emergency_clip && <ClipPlayer src={emergency.emergency_clip} />}
 
       {coords && (
         <div className="space-y-2.5">
@@ -793,10 +801,7 @@ function IncidentList({
               {item.resident_description || 'No description provided.'}
             </p>
 
-            {item.photo_emergency && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={item.photo_emergency} alt="Emergency photo" className="h-36 w-full rounded-2xl object-cover" />
-            )}
+            {item.emergency_clip && <ClipPlayer src={item.emergency_clip} />}
 
             {item.current_latitude != null && item.current_longitude != null && (
               <div className="inline-flex items-center gap-2 rounded-xl bg-slate-100 px-3 py-1.5 font-mono text-xs text-slate-700">
