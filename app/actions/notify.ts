@@ -3,6 +3,7 @@
 import * as webpush from 'web-push';
 import { createAdminClient, createClient } from '@/utils/supabase/server';
 import { notifyFcmResponders } from '@/lib/push/notify-responders';
+import { notifyFcmAnnouncement } from '@/lib/push/notify-announcements';
 export interface EmergencyReqInput {
   id: number | string;
   category?: string;
@@ -73,6 +74,9 @@ export async function notifyResponders(emergency: EmergencyReqInput) {
   return { success: true, sentCount };
 }
 export async function notifyResidents(announcement: AnnouncementInput) {
+
+  await notifyFcmAnnouncement(announcement);
+
   webpush.setVapidDetails(
     process.env.VAPID_SUBJECT!,
     process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY!,
