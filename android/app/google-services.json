@@ -7,9 +7,9 @@
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:786124321402:android:f7bbebb2c5ca3a32c141c3",
+        "mobilesdk_app_id": "1:786124321402:android:9441470827840d45c141c3",
         "android_client_info": {
-          "package_name": "ph.bglrr.responder1"
+          "package_name": "ph.bglrr"
         }
       },
       "oauth_client": [],
