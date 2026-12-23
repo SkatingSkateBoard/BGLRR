@@ -22,14 +22,14 @@ export default function NativePush() {
 
       // Channels must exist before a message arrives. Sound is fixed per channel on Android.
       for (const c of CHANNELS) {
-        await PushNotifications.createChannel({
+          await PushNotifications.createChannel({
           id: c.id,
           name: c.name,
           description: c.description,
           importance: 4,
           visibility: 1,
           vibration: true,
-          sound: c.id,
+          ...(c.sound ? { sound: c.sound } : {}),
         });
       }
 

@@ -1,13 +1,15 @@
 'use server';
 
 // app/actions/fcm.ts
-// Saves an Android device's FCM token for the signed-in responder.
+// Saves an Android device's FCM token for the signed-in user (responder or resident).
 
 import { createClient, createAdminClient } from '@/utils/supabase/server';
 
+type Role = 'responder' | 'resident';
+
 export async function saveFcmToken(
   token: string
-): Promise<{ success: true } | { success: false; error: string }> {
+): Promise<{ success: true; role: Role } | { success: false; error: string }> {
   if (!token || token.length > 4096) return { success: false, error: 'Invalid token.' };
 
   const supabase = await createClient();
@@ -23,12 +25,24 @@ export async function saveFcmToken(
     .select('id')
     .eq('user_id', user.id)
     .maybeSingle();
-  if (!responder) return { success: false, error: 'Not a responder account.' };
+
+  let role: Role | null = responder ? 'responder' : null;
+
+  if (!role) {
+    const { data: resident } = await admin
+      .from('tbl_resident')
+      .select('id')
+      .eq('user_id', user.id)
+      .maybeSingle();
+    if (resident) role = 'resident';
+  }
+
+  if (!role) return { success: false, error: 'No responder or resident account found.' };
 
   const { error } = await admin.from('tbl_fcm_tokens').upsert(
     {
       user_id: user.id,
-      role: 'responder',
+      role,
       token,
       platform: 'android',
       updated_at: new Date().toISOString(),
@@ -37,5 +51,5 @@ export async function saveFcmToken(
   );
 
   if (error) return { success: false, error: error.message };
-  return { success: true };
+  return { success: true, role };
 }
