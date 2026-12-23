@@ -9,6 +9,7 @@ export type AlarmMessage = {
   title: string;
   body: string;
   data: Record<string, string>; // FCM data values must all be strings
+  sound: string; // optional override for the channel's sound, for testing
 };
 
 let cachedToken: { value: string; expiresAt: number } | null = null;
@@ -106,8 +107,8 @@ export async function sendAlarm(
               priority: 'HIGH',
               ttl: '60s',
               notification: {
-                channel_id: msg.channelId,
-                sound: msg.channelId,
+                channel_id: msg.sound,
+                sound: msg.sound,
                 notification_priority: 'PRIORITY_MAX',
               },
             },

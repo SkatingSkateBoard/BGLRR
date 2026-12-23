@@ -1,8 +1,8 @@
-// lib/push/notify-fcm-responders.ts
+// lib/push/notify-responders.ts
 // Sends the standby alarm to every Android responder.
 
 import { createAdminClient } from '@/utils/supabase/server';
-import { channelForCategory } from '@/lib/push/channels';
+import { channelForCategory, soundForChannel } from '@/lib/push/channels';
 import { sendAlarm } from '@/lib/push/fcm';
 
 export async function notifyFcmResponders(emergency: {
@@ -19,11 +19,14 @@ export async function notifyFcmResponders(emergency: {
 
     if (error || !rows?.length) return { sent: 0 };
 
+    const channelId = channelForCategory(emergency.category);
     const label = (emergency.category || 'emergency').toUpperCase();
+
     const { sent, dead } = await sendAlarm(
       rows.map((r) => r.token as string),
       {
-        channelId: channelForCategory(emergency.category),
+        channelId,
+        sound: soundForChannel(channelId),
         title: `🚨 [${label}] Request #${emergency.id}`,
         body: emergency.resident_description
           ? `"${emergency.resident_description}" — Tap to claim now.`
