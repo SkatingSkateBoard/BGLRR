@@ -468,7 +468,7 @@ export default function ReportingDashboard() {
 
   const handleLogout = async () => {
     setIsMenuOpen(false);
-    await logout('responder', getDeviceToken() ?? undefined);
+    await logout('resident', getDeviceToken() ?? undefined);
   };
 
   const stepIndex = step === "clip" ? 0 : step === "notes" ? 1 : 2;

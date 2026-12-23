@@ -18,6 +18,7 @@ export interface AnnouncementInput {
 
 // 1. Send VAPID push notifications to all responders (Unchanged)
 export async function notifyResponders(emergency: EmergencyReqInput) {
+  await notifyFcmResponders(emergency);
   webpush.setVapidDetails(
     process.env.VAPID_SUBJECT!,
     process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY!,
@@ -33,7 +34,6 @@ export async function notifyResponders(emergency: EmergencyReqInput) {
   if (error || !rows?.length) {
     return { success: false, sentCount: 0, error: error?.message };
   }
-  await notifyFcmResponders(emergency);
 
   const categoryLabel = emergency.category
     ? emergency.category.toUpperCase()
