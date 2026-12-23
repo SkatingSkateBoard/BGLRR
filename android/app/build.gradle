@@ -8,10 +8,10 @@ def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
 android {
-    namespace = "ph.bglrr.responder"
+    namespace = "ph.bglrr"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "ph.bglrr.responder"
+        applicationId "ph.bglrr"
         minSdkVersion rootProject.ext.minSdkVersion
         versionCode 1
         versionName "1.0"
