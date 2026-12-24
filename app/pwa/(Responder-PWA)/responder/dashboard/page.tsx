@@ -24,7 +24,8 @@ import {
 import { soundForChannel } from '@/lib/push/channels';
 import NotesPanel from '@/components/call/notes-panel';
 import ResponderLocationShare from '@/components/responder-comps/responder-location';
-import TeamLocationShare from '@/components/responder-comps/team-location-share';
+import TeamLocationShare, { type TeamSnapshot } from '@/components/responder-comps/team-location-share';
+import { haversineMeters } from '@/lib/haverSine';
 import IosLocationNotice from '@/components/responder-comps/ios-notify';
 import NativePush from '@/components/responder-comps/native-push';
 import NativeGps from '@/components/responder-comps/native-gps';
@@ -107,6 +108,25 @@ export default function ResponderDashboardPage() {
     tabSet.current = true;
     setTab(standby.length === 0 && assistable.length > 0 ? 'claimed' : 'standby');
   }, [loading, standby.length, assistable.length]);
+
+  // This device's own position, read only while the lists are showing. It is used just to show
+  // "how far am I" on each card. Nothing is sent to the server.
+  const [here, setHere] = useState<{ lat: number; lng: number; ts: number } | null>(null);
+  const onLists = mine === null;
+  useEffect(() => {
+    if (!onLists || !navigator.geolocation) return;
+    const read = () => {
+      if (document.visibilityState !== 'visible') return;
+      navigator.geolocation.getCurrentPosition(
+        (pos) => setHere({ lat: pos.coords.latitude, lng: pos.coords.longitude, ts: Date.now() }),
+        () => {},
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
+      );
+    };
+    read();
+    const timer = setInterval(read, 60000);
+    return () => clearInterval(timer);
+  }, [onLists]);
 
   // Lead only: resident details and operator notes.
   useEffect(() => {
@@ -322,6 +342,7 @@ export default function ResponderDashboardPage() {
           <p className="text-sm text-slate-500">Loading…</p>
         ) : mine ? (
           <CurrentIncident
+            key={mine.emergency.id}
             incident={mine}
             details={details}
             busy={busyId === mine.emergency.id}
@@ -342,6 +363,7 @@ export default function ResponderDashboardPage() {
                 hint="Claim it to take the lead. You talk to the resident on the call."
                 empty="No emergencies waiting right now."
                 items={standby}
+                here={here}
                 actionLabel="Claim"
                 accent="red"
                 busyId={busyId}
@@ -352,6 +374,7 @@ export default function ResponderDashboardPage() {
                 hint="A lead is already on the call. Join to help as a backup."
                 empty="No claimed emergencies right now."
                 items={assistable}
+                here={here}
                 actionLabel="Join as backup"
                 accent="sky"
                 busyId={busyId}
@@ -447,6 +470,7 @@ function CurrentIncident({
   const lat = emergency.current_latitude;
   const lng = emergency.current_longitude;
   const hasPin = lat != null && lng != null;
+  const [team, setTeam] = useState<TeamSnapshot>({ me: null, positions: {} });
 
   return (
     <>
@@ -457,6 +481,7 @@ function CurrentIncident({
         myStatus={myStatus}
         incidentLat={lat}
         incidentLng={lng}
+        onTeamUpdate={setTeam}
       />
       {isLead && <ResponderLocationShare key={`call-${emergency.id}`} emergencyId={emergency.id} />}
 
@@ -484,6 +509,8 @@ function CurrentIncident({
             {emergency.resident_description || 'No description.'}
           </p>
         </div>
+
+        {hasPin && <DistanceRanking pin={{ lat, lng }} team={team} />}
 
         {emergency.emergency_clip && <ClipPlayer src={emergency.emergency_clip} />}
 
@@ -556,12 +583,65 @@ function CurrentIncident({
   );
 }
 
+/* ------------------------------ Distance ranking ------------------------------ */
+
+// A fix older than this is treated as missing.
+const FRESH_MS = 2 * 60 * 1000;
+
+function formatDistance(meters: number) {
+  return meters < 1000 ? `${Math.round(meters)} m` : `${(meters / 1000).toFixed(1)} km`;
+}
+
+// Ranks the responders on this incident (lead and backups) by distance to the resident's pin.
+// Uses only the fixes the team already receives during the incident. Nothing extra is sent.
+function DistanceRanking({ pin, team }: { pin: { lat: number; lng: number }; team: TeamSnapshot }) {
+  const now = Date.now();
+  const me = team.me && now - team.me.ts < FRESH_MS ? team.me : null;
+  const others = Object.values(team.positions).filter((f) => now - f.ts < FRESH_MS);
+
+  if (!me) {
+    return (
+      <p className="rounded-2xl bg-slate-50 p-4 text-sm text-slate-600">
+        Getting your location to work out the distance…
+      </p>
+    );
+  }
+
+  const myDistance = haversineMeters(me, pin);
+
+  if (others.length === 0) {
+    return (
+      <p className="rounded-2xl bg-slate-50 p-4 text-sm text-slate-600">
+        You are {formatDistance(myDistance)} from the resident. Waiting for teammates to share their location.
+      </p>
+    );
+  }
+
+  const closerCount = others.filter((f) => haversineMeters(f, pin) < myDistance).length;
+
+  if (closerCount === 0) {
+    return (
+      <p className="rounded-2xl bg-emerald-50 p-4 text-sm font-semibold text-emerald-900">
+        You are the closest responder, {formatDistance(myDistance)} from the resident.
+      </p>
+    );
+  }
+
+  return (
+    <p className="rounded-2xl bg-sky-50 p-4 text-sm text-sky-900">
+      You are {formatDistance(myDistance)} from the resident. {closerCount}{' '}
+      {closerCount === 1 ? 'teammate is' : 'teammates are'} closer.
+    </p>
+  );
+}
+
 /* ------------------------------ Lists ------------------------------ */
 
 function IncidentList({
   hint,
   empty,
   items,
+  here,
   actionLabel,
   accent,
   busyId,
@@ -570,6 +650,7 @@ function IncidentList({
   hint: string;
   empty: string;
   items: EmergencyRow[];
+  here: { lat: number; lng: number } | null;
   actionLabel: string;
   accent: 'red' | 'sky';
   busyId: number | null;
@@ -601,6 +682,14 @@ function IncidentList({
             <p className="text-sm leading-relaxed text-slate-700">
               {item.resident_description || 'No description.'}
             </p>
+            {here && item.current_latitude != null && item.current_longitude != null && (
+              <p className="text-xs font-semibold text-slate-600">
+                {formatDistance(
+                  haversineMeters(here, { lat: item.current_latitude, lng: item.current_longitude })
+                )}{' '}
+                from the resident
+              </p>
+            )}
             {item.emergency_clip && <ClipPlayer src={item.emergency_clip} />}
             <button
               type="button"

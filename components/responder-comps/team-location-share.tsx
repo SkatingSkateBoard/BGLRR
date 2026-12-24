@@ -8,7 +8,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createClient } from '@/utils/supabase/client';
 import { getTeamView } from '@/app/actions/responder-team';
 import { markArrived } from '@/app/actions/responder-arrival';
-import { useIncidentTeam } from '@/app/hooks/useIncidentTeam';
+import { useIncidentTeam, type TeamFix, type TeamPositions } from '@/app/hooks/useIncidentTeam';
 import {
   ARRIVAL_CONFIRMATIONS,
   ARRIVAL_MAX_ACCURACY_M,
@@ -21,17 +21,33 @@ import {
   savePendingArrival,
 } from '@/lib/arrival-queue';
 
+// This responder's latest fix and the other team members' fixes. The dashboard uses it to rank distances.
+export type TeamSnapshot = { me: TeamFix | null; positions: TeamPositions };
+
 type Props = {
   emergencyId: number;
   myStatus: 'en_route' | 'on_scene';
   incidentLat: number | null;
   incidentLng: number | null;
+  // Must be a stable function (for example a state setter), or this will re-run every render.
+  onTeamUpdate?: (snapshot: TeamSnapshot) => void;
 };
 
-export default function TeamLocationShare({ emergencyId, myStatus, incidentLat, incidentLng }: Props) {
+export default function TeamLocationShare({
+  emergencyId,
+  myStatus,
+  incidentLat,
+  incidentLng,
+  onTeamUpdate,
+}: Props) {
   const [supabase] = useState(() => createClient());
   const [responderId, setResponderId] = useState<number | null>(null);
-  const { me } = useIncidentTeam(supabase, emergencyId, responderId);
+  const { me, positions } = useIncidentTeam(supabase, emergencyId, responderId);
+
+  // Report live positions up to the dashboard.
+  useEffect(() => {
+    onTeamUpdate?.({ me, positions });
+  }, [me, positions, onTeamUpdate]);
 
   // Kept in refs so GPS ticks don't cause re-renders.
   const insideCountRef = useRef(0);
