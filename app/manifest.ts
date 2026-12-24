@@ -13,7 +13,7 @@ export default function manifest(): MetadataRoute.Manifest {
     background_color: "#000000",
     id: "/pwa",
     start_url: "/pwa",
-    scope: "/pwa",
+    scope: "/",
     
     icons: [
       {

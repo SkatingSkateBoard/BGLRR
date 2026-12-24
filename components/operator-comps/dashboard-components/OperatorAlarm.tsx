@@ -24,6 +24,9 @@ const ALL_SOUNDS = Array.from(
  */
 export function OperatorAlarm() {
   const [supabase] = React.useState(() => createClient());
+  // `wanted` is the saved choice ("on" in localStorage). `enabled` means it is actually armed,
+  // which needs one click after each page load because browsers block sound until then.
+  const [wanted, setWanted] = React.useState(false);
   const [enabled, setEnabled] = React.useState(false);
   const [blocked, setBlocked] = React.useState(false);
   const [pulse, setPulse] = React.useState(false);
@@ -68,7 +71,37 @@ export function OperatorAlarm() {
     pulseTimer.current = setTimeout(() => setPulse(false), 350);
   }, []);
 
-  // Any click while the alarm is on re-unlocks audio and flashes the indicator.
+  // Restore the saved choice after a reload.
+  React.useEffect(() => {
+    try {
+      if (window.localStorage.getItem("bglrr-operator-alarm") === "on") setWanted(true);
+    } catch {
+      /* storage can be blocked; the button still works */
+    }
+  }, []);
+
+  // Arms the alarm. Runs inside a click, so the browser allows audio.
+  const armNow = React.useCallback(() => {
+    unlockAll();
+    flashIndicator();
+    setEnabled(true);
+    setWanted(true);
+    try {
+      window.localStorage.setItem("bglrr-operator-alarm", "on");
+    } catch {
+      /* ignore */
+    }
+  }, [unlockAll, flashIndicator]);
+
+  // Saved as on but not armed yet: the first click anywhere on the page arms it.
+  React.useEffect(() => {
+    if (!wanted || enabled) return;
+    const onFirstClick = () => armNow();
+    window.addEventListener("pointerdown", onFirstClick, true);
+    return () => window.removeEventListener("pointerdown", onFirstClick, true);
+  }, [wanted, enabled, armNow]);
+
+  // Once armed, any click re-unlocks audio and flashes the indicator.
   React.useEffect(() => {
     if (!enabled) return;
     const onPointer = () => {
@@ -154,15 +187,16 @@ export function OperatorAlarm() {
     };
   }, []);
 
-  const turnOn = () => {
-    // Runs inside the click, so the browser allows audio.
-    unlockAll();
-    flashIndicator();
-    setEnabled(true);
-  };
+  const turnOn = () => armNow();
 
   const turnOff = () => {
     setEnabled(false);
+    setWanted(false);
+    try {
+      window.localStorage.removeItem("bglrr-operator-alarm");
+    } catch {
+      /* ignore */
+    }
     setBlocked(false);
     seenPending.current = new Set();
     for (const el of audios.current.values()) {
@@ -200,6 +234,23 @@ export function OperatorAlarm() {
             </p>
           )}
         </>
+      ) : wanted ? (
+        <div>
+          <div className="flex items-center gap-2">
+            <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-amber-500" />
+            <p className="text-[13px] font-medium text-amber-700">Alarm is off until someone clicks.</p>
+          </div>
+          <p className="mt-1 text-[12px] text-amber-700">
+            Click anywhere on this page to turn the alarm on.
+          </p>
+          <button
+            type="button"
+            onClick={turnOff}
+            className="mt-2 text-[12px] text-gray-500 hover:text-gray-800 hover:underline cursor-pointer"
+          >
+            Turn off
+          </button>
+        </div>
       ) : (
         <button
           type="button"

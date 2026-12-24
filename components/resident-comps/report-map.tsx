@@ -33,6 +33,7 @@ const pinIcon = divIcon({
   iconSize: [56, 64],
   iconAnchor: [28, 53],
 });
+
 /** Flies the map to a new target when the user picks a search result or taps "Ibalik sa GPS ko". */
 function Recenter({ target }: { target: FlyTarget | null }) {
   const map = useMap();
