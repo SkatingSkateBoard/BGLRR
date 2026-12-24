@@ -1,0 +1,327 @@
+'use client';
+
+// Responder settings sheet: alerts, location, alarm test, log out.
+// Works in the Android app (native permissions and FCM) and in the browser (web push).
+
+import { useEffect, useState, type ReactNode } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { PushNotifications } from '@capacitor/push-notifications';
+import { logout } from '@/app/actions/auth';
+import { savePushSubscription } from '@/app/actions/notify';
+import { getDeviceToken } from '@/lib/native-push-token';
+import { stopNativeGps } from '@/lib/native-gps';
+
+type Perm = 'granted' | 'denied' | 'prompt' | 'unsupported';
+type Message = { tone: 'ok' | 'bad'; text: string };
+
+type Props = {
+  open: boolean;
+  onClose: () => void;
+  onTestAlarm: () => void;
+};
+
+function urlBase64ToUint8Array(base64String: string) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) outputArray[i] = rawData.charCodeAt(i);
+  return outputArray;
+}
+
+function blockedSteps(native: boolean, label: string): string[] {
+  return native
+    ? [
+        'Long-press the BGLRR app icon.',
+        'Tap App info, then Permissions.',
+        `Turn on ${label}.`,
+      ]
+    : [
+        'Click the lock icon in the address bar.',
+        'Open Site settings.',
+        `Set ${label} to Allow, then reload the page.`,
+      ];
+}
+
+function PermBadge({ state }: { state: Perm }) {
+  const map: Record<Perm, { label: string; cls: string }> = {
+    granted: { label: 'On', cls: 'bg-emerald-50 text-emerald-700' },
+    denied: { label: 'Blocked', cls: 'bg-red-50 text-red-600' },
+    prompt: { label: 'Turn on', cls: 'bg-blue-50 text-blue-700' },
+    unsupported: { label: 'Not supported', cls: 'bg-amber-50 text-amber-700' },
+  };
+  const { label, cls } = map[state];
+  return <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-bold ${cls}`}>{label}</span>;
+}
+
+function SettingRow({
+  title,
+  subtitle,
+  badge,
+  onClick,
+  disabled,
+  first,
+}: {
+  title: string;
+  subtitle: string;
+  badge?: ReactNode;
+  onClick?: () => void;
+  disabled?: boolean;
+  first?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled || !onClick}
+      className={`flex w-full items-center justify-between gap-3 px-4 py-4 text-left disabled:opacity-50 ${
+        first ? '' : 'border-t border-slate-200'
+      }`}
+    >
+      <span className="min-w-0">
+        <span className="block font-semibold text-slate-900">{title}</span>
+        <span className="mt-0.5 block text-xs text-slate-500">{subtitle}</span>
+      </span>
+      {badge ?? <span className="text-slate-400">›</span>}
+    </button>
+  );
+}
+
+export default function ResponderSettings({ open, onClose, onTestAlarm }: Props) {
+  const [native, setNative] = useState(false);
+  const [notif, setNotif] = useState<Perm>('prompt');
+  const [loc, setLoc] = useState<Perm>('prompt');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<Message | null>(null);
+  const [steps, setSteps] = useState<string[] | null>(null);
+
+  useEffect(() => {
+    setNative(Capacitor.isNativePlatform());
+  }, []);
+
+  // Read the current permission states each time the sheet opens.
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+
+    (async () => {
+      if (Capacitor.isNativePlatform()) {
+        const r = await PushNotifications.checkPermissions().catch(() => null);
+        if (alive) {
+          setNotif(r?.receive === 'granted' ? 'granted' : r?.receive === 'denied' ? 'denied' : 'prompt');
+        }
+      } else if ('Notification' in window) {
+        const p = Notification.permission;
+        if (alive) setNotif(p === 'default' ? 'prompt' : (p as Perm));
+      } else if (alive) {
+        setNotif('unsupported');
+      }
+
+      const geo = await navigator.permissions?.query({ name: 'geolocation' }).catch(() => null);
+      if (alive && geo) setLoc(geo.state as Perm);
+    })();
+
+    return () => {
+      alive = false;
+    };
+  }, [open]);
+
+  // Always try the real prompt first. Steps show only when the system still refuses.
+  const turnOnNotifications = async () => {
+    setBusy(true);
+    setMessage(null);
+    setSteps(null);
+    try {
+      if (native) {
+        const { receive } = await PushNotifications.requestPermissions();
+        if (receive !== 'granted') {
+          setNotif('denied');
+          setSteps(blockedSteps(true, 'Notifications'));
+          throw new Error('Notifications are off, so emergency alerts may not reach you.');
+        }
+        setNotif('granted');
+        await PushNotifications.register();
+        setMessage({ tone: 'ok', text: 'Notifications are on for this phone.' });
+        return;
+      }
+
+      if (!('Notification' in window) || !('serviceWorker' in navigator)) {
+        throw new Error('This browser cannot show alerts. On iPhone, add BGLRR to your Home Screen first.');
+      }
+
+      const permission = await Notification.requestPermission();
+      setNotif(permission === 'default' ? 'prompt' : (permission as Perm));
+      if (permission !== 'granted') {
+        if (permission === 'denied') setSteps(blockedSteps(false, 'Notifications'));
+        throw new Error('Notifications are blocked for this site.');
+      }
+
+      const key = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
+      if (!key) throw new Error('Missing NEXT_PUBLIC_VAPID_PUBLIC_KEY.');
+
+      const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+      await navigator.serviceWorker.ready;
+      const sub =
+        (await reg.pushManager.getSubscription()) ??
+        (await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(key),
+        }));
+
+      const json = sub.toJSON();
+      if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) {
+        throw new Error('Browser returned an incomplete subscription.');
+      }
+
+      const res = await savePushSubscription({
+        userId: null,
+        role: 'responder',
+        endpoint: json.endpoint,
+        p256dh: json.keys.p256dh,
+        auth: json.keys.auth,
+      });
+      if (!res.success) throw new Error(res.error || 'Server rejected the subscription.');
+
+      setMessage({ tone: 'ok', text: 'Alerts are on for this browser.' });
+    } catch (err) {
+      setMessage({ tone: 'bad', text: err instanceof Error ? err.message : 'Could not turn on alerts.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const allowLocation = () => {
+    setMessage(null);
+    setSteps(null);
+    if (!('geolocation' in navigator)) {
+      setLoc('unsupported');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      () => {
+        setLoc('granted');
+        setMessage({ tone: 'ok', text: 'Location is on.' });
+      },
+      (err) => {
+        if (err.code === err.PERMISSION_DENIED) {
+          setLoc('denied');
+          setSteps(blockedSteps(native, 'Location'));
+          setMessage({ tone: 'bad', text: 'Location is blocked, so your team cannot see you on the map.' });
+        } else {
+          setMessage({ tone: 'bad', text: 'Could not get your location. Try again with a clear view of the sky.' });
+        }
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  };
+
+  const testAlarm = () => {
+    setMessage({ tone: 'ok', text: 'Playing the alarm sound. Tap once on each phone so alarms can play.' });
+    onTestAlarm();
+  };
+
+  if (!open) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Settings"
+        onClick={(e) => e.stopPropagation()}
+        className="max-h-[85dvh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-slate-50 p-5 pb-8 text-slate-900 shadow-2xl"
+      >
+        <div className="mx-auto mb-4 h-1.5 w-12 rounded-full bg-slate-300" />
+
+        <div className="mb-5 flex items-center justify-between">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Responder</p>
+            <h2 className="text-xl font-extrabold">Settings</h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-xl bg-white px-4 py-2 text-sm font-bold shadow-sm"
+          >
+            Done
+          </button>
+        </div>
+
+        {message && (
+          <div
+            role="status"
+            className={`mb-4 rounded-2xl px-4 py-3 text-sm font-medium ${
+              message.tone === 'ok' ? 'bg-emerald-50 text-emerald-800' : 'bg-red-50 text-red-800'
+            }`}
+          >
+            {message.text}
+          </div>
+        )}
+
+        {steps && (
+          <div role="alert" className="mb-4 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+            <p className="font-bold">How to turn it on</p>
+            <ol className="mt-2 list-decimal space-y-1 pl-5 leading-relaxed">
+              {steps.map((step, i) => (
+                <li key={i}>{step}</li>
+              ))}
+            </ol>
+          </div>
+        )}
+
+        <p className="mb-2 px-1 text-xs font-bold uppercase tracking-wider text-slate-400">Alerts</p>
+        <div className="mb-5 overflow-hidden rounded-2xl bg-white shadow-sm">
+          <SettingRow
+            first
+            title="Emergency notifications"
+            subtitle={
+              native
+                ? 'Alerts on this phone, even when the app is closed.'
+                : 'Alerts in this browser when a new emergency comes in.'
+            }
+            badge={<PermBadge state={notif} />}
+            onClick={turnOnNotifications}
+            disabled={busy || notif === 'unsupported'}
+          />
+          <SettingRow
+            title="Alarm sound"
+            subtitle="Plays the alarm once. Do this on each phone so alarms can sound."
+            badge={<span className="rounded-full bg-blue-50 px-2.5 py-1 text-xs font-bold text-blue-700">Play</span>}
+            onClick={testAlarm}
+          />
+        </div>
+
+        <p className="mb-2 px-1 text-xs font-bold uppercase tracking-wider text-slate-400">Location</p>
+        <div className="mb-5 overflow-hidden rounded-2xl bg-white shadow-sm">
+          <SettingRow
+            first
+            title="Location"
+            subtitle="Only shared while you are joined to an incident."
+            badge={<PermBadge state={loc} />}
+            onClick={allowLocation}
+          />
+        </div>
+
+        <p className="mb-2 px-1 text-xs font-bold uppercase tracking-wider text-slate-400">Account</p>
+        <form
+          action={async () => {
+            // Stop background GPS before signing out, so location stops with the session.
+            await stopNativeGps().catch(() => {});
+            await logout('responder', getDeviceToken() ?? undefined);
+          }}
+        >
+          <button
+            type="submit"
+            className="w-full rounded-2xl border border-red-200 bg-white py-3.5 text-sm font-bold text-red-700"
+          >
+            Log out
+          </button>
+        </form>
+
+        <p className="pt-4 text-center text-xs text-slate-400">
+          {native ? 'BGLRR app' : 'BGLRR in browser'}
+        </p>
+      </div>
+    </div>
+  );
+}

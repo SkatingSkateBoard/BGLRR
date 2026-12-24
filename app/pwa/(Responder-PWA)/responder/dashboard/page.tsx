@@ -1,17 +1,16 @@
 'use client';
 
-// Responder home screen. Two lists:
-// - Not claimed: claiming makes you the lead, who talks to the resident on the call.
-// - Claimed: joining makes you a backup, who shares location with the team but never
-//   talks to the resident.
-// While you're on an incident, the lists are replaced by that incident's card.
+// Responder home screen.
+// - No incident: one screen with two tabs. "Not claimed": claim to become lead, who talks to the
+//   resident. "Claimed": join as backup, who shares location with the team only.
+// - On an incident: that incident's card replaces the tabs.
+// Alerts, location, alarm test and log out live in the settings sheet (gear icon).
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Capacitor } from '@capacitor/core';
+import { Settings } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
-import { savePushSubscription } from '@/app/actions/notify';
 import {
   abortAssignment,
   claimOrAssist,
@@ -22,30 +21,24 @@ import {
   type EmergencyRow,
   type MyIncident,
 } from '@/app/actions/responder';
-import { logout } from '@/app/actions/auth';
-import { getDeviceToken } from '@/lib/native-push-token';
+import { soundForChannel } from '@/lib/push/channels';
 import NotesPanel from '@/components/call/notes-panel';
 import ResponderLocationShare from '@/components/responder-comps/responder-location';
 import TeamLocationShare from '@/components/responder-comps/team-location-share';
 import IosLocationNotice from '@/components/responder-comps/ios-notify';
 import NativePush from '@/components/responder-comps/native-push';
 import NativeGps from '@/components/responder-comps/native-gps';
+import ResponderSettings from '@/components/responder-comps/responder-settings';
 
 type Banner = { type: 'success' | 'error'; text: string } | null;
 type ResolveResult = { success: true } | { success: false; error: string };
 type Dashboard = { standby: EmergencyRow[]; assistable: EmergencyRow[]; mine: MyIncident | null };
+type Tab = 'standby' | 'claimed';
 
 const VIBRATION_PATTERN = [250, 100, 250, 100, 250, 400, 700, 150, 700];
+// Universal alarm (same file as the Android alarm_universal channel).
+const ALARM_SOUND = `/sounds/${soundForChannel('alarm_universal') ?? 'fire_alarm'}.mp3`;
 const callKey = (id: number) => `responder-call-${id}`;
-
-function urlBase64ToUint8Array(base64String: string) {
-  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
-  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
-  const rawData = window.atob(base64);
-  const outputArray = new Uint8Array(rawData.length);
-  for (let i = 0; i < rawData.length; ++i) outputArray[i] = rawData.charCodeAt(i);
-  return outputArray;
-}
 
 function timeAgo(iso: string) {
   const mins = Math.floor(Math.max(0, Date.now() - new Date(iso).getTime()) / 60000);
@@ -65,14 +58,14 @@ export default function ResponderDashboardPage() {
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [banner, setBanner] = useState<Banner>(null);
-  const [isNative, setIsNative] = useState(false);
   const [openingCall, setOpeningCall] = useState(false);
-  const [alertsOn, setAlertsOn] = useState(false);
-  const [subscribing, setSubscribing] = useState(false);
+  const [tab, setTab] = useState<Tab>('standby');
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const mineIdRef = useRef<number | null>(null);
   const refetchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tabSet = useRef(false);
 
   const { standby, assistable, mine } = data;
   const mineId = mine?.emergency.id ?? null;
@@ -97,26 +90,23 @@ export default function ResponderDashboardPage() {
     mineIdRef.current = mineId;
   }, [mineId]);
 
+  // Preload the alarm and load the dashboard.
   useEffect(() => {
-    setIsNative(Capacitor.isNativePlatform());
-  }, []);
-
-  // Initial load, and whether this browser already has web alerts on.
-  useEffect(() => {
+    const el = new Audio(ALARM_SOUND);
+    el.preload = 'auto';
+    audioRef.current = el;
     load();
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker
-        .getRegistration('/sw.js')
-        .then(async (reg) => {
-          const sub = reg ? await reg.pushManager.getSubscription() : null;
-          setAlertsOn(!!sub);
-        })
-        .catch(() => {});
-    }
     return () => {
       if (refetchTimer.current) clearTimeout(refetchTimer.current);
     };
   }, [load]);
+
+  // Open on whichever list has work: "Not claimed" first, otherwise "Claimed". Only on first load.
+  useEffect(() => {
+    if (loading || tabSet.current) return;
+    tabSet.current = true;
+    setTab(standby.length === 0 && assistable.length > 0 ? 'claimed' : 'standby');
+  }, [loading, standby.length, assistable.length]);
 
   // Lead only: resident details and operator notes.
   useEffect(() => {
@@ -155,7 +145,11 @@ export default function ResponderDashboardPage() {
           const currentMineId = mineIdRef.current;
 
           if (row.status === 'on-standby' && payload.old?.status !== 'on-standby') {
-            audioRef.current?.play().catch(() => {});
+            const el = audioRef.current;
+            if (el) {
+              el.currentTime = 0;
+              el.play().catch(() => {});
+            }
             if (Notification.permission === 'granted' && document.visibilityState === 'hidden') {
               navigator.serviceWorker.getRegistration('/sw.js').then((reg) => {
                 reg?.showNotification('🚨 Emergency Dispatch Alert', {
@@ -211,50 +205,19 @@ export default function ResponderDashboardPage() {
     };
   }, [supabase, scheduleLoad]);
 
-  const handleEnableAlerts = async () => {
-    setSubscribing(true);
-    setBanner(null);
-    try {
-      // Unlock audio from this tap so later alerts can play.
-      if (!audioRef.current) audioRef.current = new Audio('/beep.mp3');
-      audioRef.current.play().then(() => audioRef.current?.pause()).catch(() => {});
-
-      const permission = await Notification.requestPermission();
-      if (permission !== 'granted') throw new Error('Notifications are blocked for this site.');
-
-      const key = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
-      if (!key) throw new Error('Missing NEXT_PUBLIC_VAPID_PUBLIC_KEY.');
-
-      const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
-      await navigator.serviceWorker.ready;
-      const sub =
-        (await reg.pushManager.getSubscription()) ??
-        (await reg.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(key),
-        }));
-
-      const json = sub.toJSON();
-      if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) {
-        throw new Error('Browser returned an incomplete subscription.');
-      }
-
-      const res = await savePushSubscription({
-        userId: null,
-        role: 'responder',
-        endpoint: json.endpoint,
-        p256dh: json.keys.p256dh,
-        auth: json.keys.auth,
-      });
-      if (!res.success) throw new Error(res.error || 'Server rejected the subscription.');
-
-      setAlertsOn(true);
-      setBanner({ type: 'success', text: 'Alerts are on for this device.' });
-    } catch (err: any) {
-      setBanner({ type: 'error', text: err?.message || 'Could not enable alerts.' });
-    } finally {
-      setSubscribing(false);
-    }
+  // Settings "Alarm sound": one tap plays the alarm, which also lets later alarms play on this device.
+  const testAlarm = () => {
+    const el = audioRef.current;
+    if (!el) return;
+    el.currentTime = 0;
+    el.play()
+      .then(() => {
+        setTimeout(() => {
+          el.pause();
+          el.currentTime = 0;
+        }, 4000);
+      })
+      .catch(() => setBanner({ type: 'error', text: 'Sound was blocked on this device.' }));
   };
 
   // Claim a standby emergency, or join a claimed one as backup. The server decides the role.
@@ -328,18 +291,19 @@ export default function ResponderDashboardPage() {
           <p className="text-xs text-slate-400">Barangay Greater Lagro</p>
           <h1 className="text-xl font-extrabold">Responder</h1>
         </div>
-        <form action={() => logout('responder', getDeviceToken() ?? undefined)}>
-          <button
-            type="submit"
-            className="rounded-xl border border-white/20 px-3 py-1.5 text-xs font-semibold text-white"
-          >
-            Log out
-          </button>
-        </form>
+        <button
+          type="button"
+          onClick={() => setSettingsOpen(true)}
+          aria-label="Settings"
+          className="grid h-10 w-10 place-items-center rounded-xl border border-white/20 text-white"
+        >
+          <Settings size={20} />
+        </button>
       </header>
 
       <main className="space-y-5 p-4">
-        <NativeGps />
+        {/* Background GPS runs only while this responder is on an incident. */}
+        <NativeGps active={mine !== null} />
         <NativePush />
         <IosLocationNotice />
 
@@ -366,48 +330,97 @@ export default function ResponderDashboardPage() {
             onJoinCall={() => handleJoinCall(mine.emergency.id)}
           />
         ) : (
-          <>
-            <IncidentList
-              title="Not claimed"
-              hint="Claim it to take the lead. You talk to the resident on the call."
-              empty="No emergencies waiting right now."
-              items={standby}
-              actionLabel="Claim"
-              accent="red"
-              busyId={busyId}
-              onAction={handleClaim}
+          <section className="space-y-4">
+            <ListTabs
+              tab={tab}
+              standbyCount={standby.length}
+              claimedCount={assistable.length}
+              onChange={setTab}
             />
-            <IncidentList
-              title="Claimed"
-              hint="A lead is already on the call. Join to help as a backup."
-              empty="No claimed emergencies right now."
-              items={assistable}
-              actionLabel="Join as backup"
-              accent="sky"
-              busyId={busyId}
-              onAction={handleClaim}
-            />
-          </>
-        )}
-
-        {/* Web alerts are for iPhone and browsers. The Android app uses FCM instead. */}
-        {!isNative && (
-          <section className="space-y-2 rounded-2xl bg-white p-4 shadow-sm">
-            <p className="text-sm font-bold">Alerts on this browser</p>
-            <p className="text-xs text-slate-500">
-              {alertsOn ? 'On for this device.' : 'Turn on to get an alert when an emergency comes in.'}
-            </p>
-            <button
-              type="button"
-              onClick={handleEnableAlerts}
-              disabled={subscribing}
-              className="w-full rounded-xl bg-red-600 py-2.5 text-sm font-bold text-white disabled:opacity-50"
-            >
-              {subscribing ? 'Turning on…' : alertsOn ? 'Re-sync' : 'Turn on alerts'}
-            </button>
+            {tab === 'standby' ? (
+              <IncidentList
+                hint="Claim it to take the lead. You talk to the resident on the call."
+                empty="No emergencies waiting right now."
+                items={standby}
+                actionLabel="Claim"
+                accent="red"
+                busyId={busyId}
+                onAction={handleClaim}
+              />
+            ) : (
+              <IncidentList
+                hint="A lead is already on the call. Join to help as a backup."
+                empty="No claimed emergencies right now."
+                items={assistable}
+                actionLabel="Join as backup"
+                accent="sky"
+                busyId={busyId}
+                onAction={handleClaim}
+              />
+            )}
           </section>
         )}
       </main>
+
+      <ResponderSettings
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        onTestAlarm={testAlarm}
+      />
+    </div>
+  );
+}
+
+/* ------------------------------ Tabs ------------------------------ */
+
+function ListTabs({
+  tab,
+  standbyCount,
+  claimedCount,
+  onChange,
+}: {
+  tab: Tab;
+  standbyCount: number;
+  claimedCount: number;
+  onChange: (tab: Tab) => void;
+}) {
+  const tabClass = (active: boolean) =>
+    `flex-1 rounded-xl py-2.5 text-sm font-bold transition ${
+      active ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
+    }`;
+
+  const pill = (count: number, tone: string) => (
+    <span
+      className={`ml-1.5 rounded-full px-2 py-0.5 text-xs font-bold ${
+        count > 0 ? tone : 'bg-slate-200 text-slate-600'
+      }`}
+    >
+      {count}
+    </span>
+  );
+
+  return (
+    <div role="tablist" className="flex gap-1 rounded-2xl bg-slate-200 p-1">
+      <button
+        role="tab"
+        aria-selected={tab === 'standby'}
+        type="button"
+        onClick={() => onChange('standby')}
+        className={tabClass(tab === 'standby')}
+      >
+        Not claimed
+        {pill(standbyCount, 'bg-red-600 text-white')}
+      </button>
+      <button
+        role="tab"
+        aria-selected={tab === 'claimed'}
+        type="button"
+        onClick={() => onChange('claimed')}
+        className={tabClass(tab === 'claimed')}
+      >
+        Claimed
+        {pill(claimedCount, 'bg-sky-600 text-white')}
+      </button>
     </div>
   );
 }
@@ -546,7 +559,6 @@ function CurrentIncident({
 /* ------------------------------ Lists ------------------------------ */
 
 function IncidentList({
-  title,
   hint,
   empty,
   items,
@@ -555,7 +567,6 @@ function IncidentList({
   busyId,
   onAction,
 }: {
-  title: string;
   hint: string;
   empty: string;
   items: EmergencyRow[];
@@ -568,13 +579,8 @@ function IncidentList({
   const button = accent === 'red' ? 'bg-red-600' : 'bg-sky-600';
 
   return (
-    <section className="space-y-3">
-      <div>
-        <h2 className="text-sm font-extrabold">
-          {title} <span className="font-semibold text-slate-500">({items.length})</span>
-        </h2>
-        <p className="text-xs text-slate-500">{hint}</p>
-      </div>
+    <div className="space-y-3">
+      <p className="px-1 text-xs text-slate-500">{hint}</p>
 
       {items.length === 0 ? (
         <div className="rounded-3xl border border-dashed border-slate-300 bg-white px-6 py-10 text-center text-sm text-slate-500">
@@ -607,7 +613,7 @@ function IncidentList({
           </article>
         ))
       )}
-    </section>
+    </div>
   );
 }
 
