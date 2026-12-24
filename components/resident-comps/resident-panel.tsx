@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
+import { Capacitor } from "@capacitor/core";
+import { PushNotifications } from "@capacitor/push-notifications";
 import { getAnnouncementsAction, type AnnouncementRow } from "@/app/actions/announcement-actions";
 import BlotterReportingForm from "@/components/resident-comps/blotter";
 import {
@@ -50,6 +52,9 @@ const FALLBACK_ANNOUNCEMENTS = [
 ];
 
 const getContext = (): Context => {
+  // The APK is a native shell, so it has no address bar or Home Screen install steps.
+  if (Capacitor.isNativePlatform()) return "android-app";
+
   const ua = navigator.userAgent;
   const isIOS = /iPad|iPhone|iPod/.test(ua);
   const isAndroid = /Android/.test(ua);
@@ -270,9 +275,10 @@ export function ResidentPanels({ panel, fullScreen = false }: ResidentPanelsProp
     };
   }, [panel]);
 
-  // Service worker version
+  // Service worker version (browser only; the APK has no service worker)
   useEffect(() => {
     if (panel !== "account") return;
+    if (Capacitor.isNativePlatform()) return;
     if (!("serviceWorker" in navigator)) return;
 
     let cancelled = false;
@@ -295,7 +301,15 @@ export function ResidentPanels({ panel, fullScreen = false }: ResidentPanelsProp
     if (panel !== "account") return;
 
     const refreshPermissions = () => {
-      if ("Notification" in window) {
+      if (Capacitor.isNativePlatform()) {
+        PushNotifications.checkPermissions()
+          .then((res) =>
+            setNotifPerm(
+              res.receive === "granted" ? "granted" : res.receive === "denied" ? "denied" : "prompt"
+            )
+          )
+          .catch(() => setNotifPerm("prompt"));
+      } else if ("Notification" in window) {
         const p = Notification.permission;
         setNotifPerm(p === "default" ? "prompt" : (p as PermState));
       } else {
@@ -325,7 +339,21 @@ export function ResidentPanels({ panel, fullScreen = false }: ResidentPanelsProp
     };
   }, [panel]);
 
+  // Always try the real prompt first. Android and browsers only show it when they still allow it,
+  // so the steps appear only if the request is refused.
   const handleNotifications = async () => {
+    if (Capacitor.isNativePlatform()) {
+      const { receive } = await PushNotifications.requestPermissions();
+      if (receive === "granted") {
+        setNotifPerm("granted");
+        await PushNotifications.register();
+      } else {
+        setNotifPerm("denied");
+        openEnableHelp("notifications", "Notifications are off, so emergency alerts may not reach you.");
+      }
+      return;
+    }
+
     if (!("Notification" in window) || getContext() === "ios-browser") {
       setHelpModal({
         title: "Add the app to your Home Screen",
@@ -338,21 +366,17 @@ export function ResidentPanels({ panel, fullScreen = false }: ResidentPanelsProp
       });
       return;
     }
-    if (Notification.permission === "denied") {
-      openEnableHelp("notifications", "Notifications are blocked for this site.");
-      return;
-    }
+
     const result = await Notification.requestPermission();
     setNotifPerm(result === "default" ? "prompt" : (result as PermState));
+    if (result === "denied") {
+      openEnableHelp("notifications", "Notifications are blocked for this site.");
+    }
   };
 
   const handleLocation = () => {
     if (!("geolocation" in navigator)) {
       setLocPerm("unsupported");
-      return;
-    }
-    if (locPerm === "denied") {
-      openEnableHelp("location", "Responders need your location to find you.");
       return;
     }
     navigator.geolocation.getCurrentPosition(
@@ -370,10 +394,6 @@ export function ResidentPanels({ panel, fullScreen = false }: ResidentPanelsProp
   const handleVoiceSos = async () => {
     if (!navigator.mediaDevices?.getUserMedia) {
       setMicPerm("unsupported");
-      return;
-    }
-    if (micPerm === "denied") {
-      openEnableHelp("microphone", "Voice SOS is off because the microphone is blocked.");
       return;
     }
     try {
@@ -517,7 +537,7 @@ export function ResidentPanels({ panel, fullScreen = false }: ResidentPanelsProp
             </button>
 
             <p className="pt-2 text-center text-xs font-medium text-zinc-400">
-              BGLRR PWA {swVersion ? `• ${swVersion}` : ""}
+              {Capacitor.isNativePlatform() ? "BGLRR app" : "BGLRR PWA"} {swVersion ? `• ${swVersion}` : ""}
             </p>
           </div>
         )}
