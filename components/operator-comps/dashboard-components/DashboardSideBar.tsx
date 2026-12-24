@@ -11,6 +11,7 @@ import { AnnouncementsScreen } from "./Announcements";
 import { HistoryPage } from "./History";
 import { BlotterScreen } from "./Blotter";
 import AnalyticsDashboard from "./Analytics";
+import { OperatorAlarm } from "./OperatorAlarm";
 
 export function DashboardSideBar() {
   // CSS CLASSES
@@ -313,6 +314,8 @@ export function DashboardSideBar() {
             {renderSideButton("download", "Export Summary")}
           </div>
         </div>
+
+        <OperatorAlarm />
 
         <div className={`${sideBarProfileClass} relative`}>
           {showProfileMenu && (
