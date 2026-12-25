@@ -27,7 +27,8 @@ export function OperatorAlarm() {
   // wanted: the operator turned the alarm on (saved in this browser).
   // armed: the browser accepted audio, so alarms will sound.
   // blocked: the browser refused audio, most recently.
-  const [wanted, setWanted] = React.useState(false);
+  // Defaults to wanted, so the first click, tap or key press anywhere turns the alarm on.
+  const [wanted, setWanted] = React.useState(true);
   const [armed, setArmed] = React.useState(false);
   const [blocked, setBlocked] = React.useState(false);
   const [pulse, setPulse] = React.useState(false);
@@ -79,7 +80,8 @@ export function OperatorAlarm() {
   // Restore the saved choice after a reload.
   React.useEffect(() => {
     try {
-      if (window.localStorage.getItem(STORAGE_KEY) === "on") setWanted(true);
+      // Only an explicit "Turn off" is remembered as off.
+      if (window.localStorage.getItem(STORAGE_KEY) === "off") setWanted(false);
     } catch {
       /* storage can be blocked; the button still works */
     }
@@ -99,14 +101,18 @@ export function OperatorAlarm() {
     }
   }, [unlockAll, flashIndicator]);
 
-  // Wanted but not armed yet, or the browser refused: the next click anywhere arms it.
+  // Wanted but not armed yet, or the browser refused: the next click, tap or key press anywhere arms it.
   React.useEffect(() => {
     if (!wanted || armed) return;
-    const onPointer = () => {
+    const onGesture = () => {
       void arm();
     };
-    window.addEventListener("pointerdown", onPointer, true);
-    return () => window.removeEventListener("pointerdown", onPointer, true);
+    window.addEventListener("pointerdown", onGesture, true);
+    window.addEventListener("keydown", onGesture, true);
+    return () => {
+      window.removeEventListener("pointerdown", onGesture, true);
+      window.removeEventListener("keydown", onGesture, true);
+    };
   }, [wanted, armed, arm]);
 
   // Once armed, a click re-allows audio if the browser had dropped it.
@@ -204,7 +210,7 @@ export function OperatorAlarm() {
     setWanted(false);
     setBlocked(false);
     try {
-      window.localStorage.removeItem(STORAGE_KEY);
+      window.localStorage.setItem(STORAGE_KEY, "off");
     } catch {
       /* ignore */
     }
@@ -242,10 +248,12 @@ export function OperatorAlarm() {
           <div className="flex items-center gap-2">
             <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-amber-500" />
             <p className="text-[13px] font-medium text-amber-700">
-              {blocked ? "Sound is blocked" : "Alarm is not on yet"}
+              {blocked ? "Sound is blocked" : "Alarm is off"}
             </p>
           </div>
-          <p className="mt-1 text-[12px] text-amber-700">Click anywhere on this page to turn it on.</p>
+          <p className="mt-1 text-[12px] text-amber-700">
+            {blocked ? "Click anywhere on this page to turn it back on." : "Click anywhere on this page to turn it on."}
+          </p>
           <button
             type="button"
             onClick={turnOff}
