@@ -27,6 +27,9 @@ const DEFAULT_CENTER: LatLng = { lat: 14.727, lng: 121.055 };
 const MAX_CLIP_SECONDS = 5;
 const CLIP_TOLERANCE = 0.5;
 
+// TEMPORARY: skip the camera clip step entirely. Set to false to bring the recorder back.
+const SKIP_CLIP = true;
+
 type Step = "clip" | "notes" | "where" | "map";
 
 export interface EmergencyCategory {
@@ -317,6 +320,17 @@ export default function ReportingDashboard() {
     setSearchResults([]);
     setSearchError(null);
     setDescription("");
+
+    if (SKIP_CLIP) {
+      // Temporary: go straight to the notes step, no clip. The submit already skips the upload when there is no file.
+      setFile(null);
+      setClipUrl(null);
+      setRecorderOpen(false);
+      setStep("notes");
+      setIsPopupOpen(true);
+      return;
+    }
+
     setRecorderOpen(true);
   };
 
