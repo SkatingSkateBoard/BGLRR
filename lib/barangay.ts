@@ -1,7 +1,7 @@
 // Barangay Greater Lagro service area.
 
 // Map center used when nothing is on the map yet.
-export const GREATER_LAGRO_CENTER = { lat: 14.7333, lng: 121.06 };
+export const GREATER_LAGRO_CENTER = { lat:14.7265, lng: 121.0660 };
 
 // Set to true to block reports whose location is outside BARANGAY_BOUNDARY.
 // Keep false until the outline below is confirmed against the barangay's map.
@@ -90,7 +90,7 @@ export const BARANGAY_BOUNDARY: [number, number][] = [
 
 // Anyone within this distance of the outline still counts as inside.
 // Protects residents right on the border from being blocked by GPS error.
-export const BOUNDARY_BUFFER_M = 50;
+export const BOUNDARY_BUFFER_M = 100;
 
 // Ray-casting point-in-polygon test. Input point is lat/lng; outline points are [lng, lat].
 function insidePolygon(lat: number, lng: number, pts: [number, number][]): boolean {
