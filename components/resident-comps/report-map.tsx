@@ -3,10 +3,14 @@
 import { useEffect } from "react";
 import { divIcon, type Marker as LeafletMarker } from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { MapContainer, Marker, TileLayer, useMap, useMapEvents, ZoomControl } from "react-leaflet";
+import { MapContainer, Marker, Polygon, TileLayer, useMap, useMapEvents, ZoomControl } from "react-leaflet";
+import { BARANGAY_BOUNDARY, ENFORCE_BARANGAY_BOUNDARY, isInsideBarangay } from "@/lib/barangay";
 
 export type LatLng = { lat: number; lng: number };
 export type FlyTarget = LatLng & { key: number };
+
+// The outline is stored as [lng, lat]; Leaflet wants [lat, lng].
+const OUTLINE: [number, number][] = BARANGAY_BOUNDARY.map(([lng, lat]) => [lat, lng]);
 
 const pinIcon = divIcon({
   className: "",
@@ -84,6 +88,10 @@ export default function ReportMap({
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
         />
 
+        {OUTLINE.length > 0 && (
+          <Polygon positions={OUTLINE} pathOptions={{ color: "#4f46e5", weight: 2, fillOpacity: 0.06 }} />
+        )}
+
         {pin && (
           <Marker
             position={[pin.lat, pin.lng]}
@@ -103,6 +111,17 @@ export default function ReportMap({
         <TapToPin onPick={onPinChange} />
         <Recenter target={target} />
       </MapContainer>
+
+      {/* Shows inside/outside once the check is on. Border residents within the buffer count as inside. */}
+      {ENFORCE_BARANGAY_BOUNDARY && pin && (
+        <div
+          className={`pointer-events-none absolute left-3 top-3 z-[500] rounded-full px-3 py-1 text-xs font-semibold text-white shadow ${
+            isInsideBarangay(pin.lat, pin.lng) ? "bg-emerald-600" : "bg-red-600"
+          }`}
+        >
+          {isInsideBarangay(pin.lat, pin.lng) ? "Inside Greater Lagro" : "Outside Greater Lagro"}
+        </div>
+      )}
     </div>
   );
 }

@@ -15,17 +15,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import {
-  Activity,
-  CircleCheck,
-  CircleX,
-  Clock,
-  RefreshCw,
-  Sparkles,
-  Timer,
-  TriangleAlert,
-  type LucideIcon,
-} from 'lucide-react';
+import { CircleX, RefreshCw, TriangleAlert } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
 import {
   CATEGORY_META,
@@ -67,31 +57,11 @@ const TOOLTIP_STYLE = {
 
 /* ---------- small pieces ---------- */
 
-function KpiCard({
-  title,
-  value,
-  sub,
-  icon: Icon,
-  accent,
-}: {
-  title: string;
-  value: string;
-  sub?: string;
-  icon: LucideIcon;
-  accent: string;
-}) {
+function KpiCard({ title, value, sub }: { title: string; value: string; sub?: string }) {
   return (
     <div className={CARD}>
-      <div className="flex items-start justify-between">
-        <p className="text-[13px] text-gray-500">{title}</p>
-        <div
-          className="flex h-8 w-8 items-center justify-center rounded-lg"
-          style={{ background: `${accent}1a` }}
-        >
-          <Icon className="h-4 w-4" style={{ color: accent }} />
-        </div>
-      </div>
-      <p className="mt-3 text-2xl font-bold text-gray-900">{value}</p>
+      <p className="text-[13px] font-medium text-gray-500">{title}</p>
+      <p className="mt-2 text-[26px] font-semibold tracking-tight text-gray-900 tabular-nums">{value}</p>
       {sub && <p className="mt-1 text-xs text-gray-400">{sub}</p>}
     </div>
   );
@@ -274,10 +244,8 @@ export default function AnalyticsDashboard() {
 
   /* derived values */
   const kpis = data?.kpis;
-  const resolutionRate =
-    kpis && kpis.total_reports > 0
-      ? `${((kpis.resolved_count / kpis.total_reports) * 100).toFixed(1)}%`
-      : 'N/A';
+  // The analytics function counts resolved reports only.
+  const resolvedCount = kpis?.resolved_count ?? 0;
 
   const pieData = (data?.by_category ?? []).map((c) => ({
     key: c.category,
@@ -310,7 +278,7 @@ export default function AnalyticsDashboard() {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-xl font-bold text-gray-900">Overview</h1>
-          <p className="text-[13px] text-gray-500">{periodLabel}</p>
+          <p className="text-[13px] text-gray-500">Resolved reports · {periodLabel}</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -386,30 +354,24 @@ export default function AnalyticsDashboard() {
       ) : kpis ? (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
           <KpiCard
-            title="Total Reports"
-            value={kpis.total_reports.toLocaleString()}
-            sub={`${kpis.active_count} active`}
-            icon={Activity}
-            accent="#f97316"
+            title="Resolved reports"
+            value={resolvedCount.toLocaleString()}
+            sub={periodLabel}
           />
           <KpiCard
-            title="Resolution Rate"
-            value={resolutionRate}
-            sub={`${kpis.resolved_count} resolved · ${kpis.cancelled_count} cancelled`}
-            icon={CircleCheck}
-            accent="#10b981"
+            title="Peak period"
+            value={peak ? peak.label : '—'}
+            sub={peak ? `${peak.total} resolved reports` : 'No reports in this period'}
           />
           <KpiCard
-            title="Avg Dispatch Time"
+            title="Avg dispatch time"
             value={formatDuration(kpis.avg_dispatch_seconds)}
-            icon={Timer}
-            accent="#eab308"
+            sub="From report to dispatch"
           />
           <KpiCard
-            title="Avg Resolution Time"
+            title="Avg resolution time"
             value={formatDuration(kpis.avg_resolution_seconds)}
-            icon={Clock}
-            accent="#4f46e5"
+            sub="From report to resolution"
           />
         </div>
       ) : null}
@@ -510,10 +472,8 @@ export default function AnalyticsDashboard() {
                   </PieChart>
                 </ResponsiveContainer>
                 <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-                  <span className="text-2xl font-bold text-gray-900">
-                    {kpis?.total_reports ?? 0}
-                  </span>
-                  <span className="text-xs text-gray-400">reports</span>
+                  <span className="text-2xl font-semibold text-gray-900 tabular-nums">{resolvedCount}</span>
+                  <span className="text-xs text-gray-400">resolved</span>
                 </div>
               </div>
 
@@ -570,16 +530,9 @@ export default function AnalyticsDashboard() {
                   <span className="w-5 text-xs text-gray-400">{i + 1}</span>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-[13px] text-gray-800">{s.street}</p>
-                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-gray-400">
                       {SERIES_KEYS.filter((k) => s[k] > 0).map((k) => (
-                        <span
-                          key={k}
-                          className="rounded-md px-2 py-0.5 text-[11px] font-medium"
-                          style={{
-                            background: `${CATEGORY_META[k].color}1a`,
-                            color: CATEGORY_META[k].color,
-                          }}
-                        >
+                        <span key={k}>
                           {CATEGORY_META[k].label} {s[k]}
                         </span>
                       ))}
@@ -605,10 +558,9 @@ export default function AnalyticsDashboard() {
           <button
             onClick={generateInsights}
             disabled={!data || data.kpis.total_reports === 0 || insightsLoading}
-            className="flex h-9 items-center gap-2 rounded-lg bg-indigo-700 px-4 text-[13px] font-medium text-white hover:bg-indigo-800 disabled:opacity-50"
+            className="h-9 rounded-lg border border-gray-300 bg-white px-4 text-[13px] font-medium text-gray-800 hover:bg-gray-50 disabled:opacity-50"
           >
-            <Sparkles className="h-4 w-4" />
-            {insightsLoading ? 'Generating…' : insights ? 'Regenerate' : 'Generate AI Insights'}
+            {insightsLoading ? 'Generating…' : insights ? 'Regenerate' : 'Generate summary'}
           </button>
         </div>
 

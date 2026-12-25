@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { divIcon, latLngBounds, type Map as LeafletMap } from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { MapContainer, Marker, Polyline, TileLayer, useMap, useMapEvents } from 'react-leaflet';
+import { GREATER_LAGRO_CENTER } from '@/lib/barangay';
 
 type LatLng = { lat: number; lng: number };
 // 'incident' is the pinned emergency location. 'operator' is the "you are here" pin.
@@ -191,11 +192,12 @@ export default function CallMap({
   }, [incident, resident, responder, operator, backups]);
 
   const points = useMemo(() => pins.map((p) => [p.lat, p.lng] as [number, number]), [pins]);
-  const start: [number, number] = points[0] ?? [0, 0];
+  // With no pins yet, show Greater Lagro instead of the whole world.
+  const start: [number, number] = points[0] ?? [GREATER_LAGRO_CENTER.lat, GREATER_LAGRO_CENTER.lng];
 
   return (
     <div className={`relative overflow-hidden rounded-2xl ${className}`}>
-      <MapContainer center={start} zoom={points.length ? 16 : 2} style={{ height: '100%', width: '100%' }}>
+      <MapContainer center={start} zoom={points.length ? 16 : 15} style={{ height: '100%', width: '100%' }}>
         <TileLayer
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'

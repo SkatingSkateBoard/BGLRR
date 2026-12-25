@@ -4,6 +4,7 @@
 
 import { createClient, createAdminClient } from "@/utils/supabase/server";
 import { AccessToken, LiveKitAPI } from "livekit-server-sdk";
+import { isInsideBarangay } from "@/lib/barangay";
 const ACTIVE_STATUSES = ["pending", "active","on-standby", "resolving"];
 type EmergencyData = {
   id: number;
@@ -76,6 +77,16 @@ export async function createEmergencyRequest(
 
     if (residentError || !resident) {
       return { success: false, error: "Resident record not found." };
+    }
+
+    // Area check: the emergency location is the pin if one was set, otherwise the reporter's GPS.
+    // Does nothing while ENFORCE_BARANGAY_BOUNDARY is false.
+    const where = pinned ?? coords;
+    if (where && !isInsideBarangay(where.latitude, where.longitude)) {
+      return {
+        success: false,
+        error: "This location is outside Barangay Greater Lagro. Please report it to the barangay hall or the proper authority.",
+      };
     }
 
     const { data: existingReq } = await supabase

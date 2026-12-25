@@ -1,4 +1,4 @@
-// lib/responder/geo.ts
+// lib/push/haverSine.ts
 // Distance and arrival thresholds. Change the numbers here, nowhere else.
 
 export const ARRIVAL_RADIUS_M = 40;
