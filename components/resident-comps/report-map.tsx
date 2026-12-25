@@ -3,14 +3,12 @@
 import { useEffect } from "react";
 import { divIcon, type Marker as LeafletMarker } from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { MapContainer, Marker, Polygon, TileLayer, useMap, useMapEvents, ZoomControl } from "react-leaflet";
-import { BARANGAY_BOUNDARY, ENFORCE_BARANGAY_BOUNDARY, isInsideBarangay } from "@/lib/barangay";
+import { MapContainer, Marker, TileLayer, useMap, useMapEvents, ZoomControl } from "react-leaflet";
+import { ENFORCE_BARANGAY_BOUNDARY, isInsideBarangay } from "@/lib/barangay";
+import BarangayOutline from "@/components/map/barangay-outline";
 
 export type LatLng = { lat: number; lng: number };
 export type FlyTarget = LatLng & { key: number };
-
-// The outline is stored as [lng, lat]; Leaflet wants [lat, lng].
-const OUTLINE: [number, number][] = BARANGAY_BOUNDARY.map(([lng, lat]) => [lat, lng]);
 
 const pinIcon = divIcon({
   className: "",
@@ -88,9 +86,7 @@ export default function ReportMap({
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
         />
 
-        {OUTLINE.length > 0 && (
-          <Polygon positions={OUTLINE} pathOptions={{ color: "#4f46e5", weight: 2, fillOpacity: 0.06 }} />
-        )}
+        <BarangayOutline />
 
         {pin && (
           <Marker

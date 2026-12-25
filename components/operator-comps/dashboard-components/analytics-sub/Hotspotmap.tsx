@@ -15,6 +15,7 @@ import 'leaflet/dist/leaflet.css';
 import type { Hotspot } from './types';
 import { CATEGORY_META } from './types';
 import { formatManila } from './utils';
+import BarangayOutline from '@/components/map/barangay-outline';
 
 const DEFAULT_CENTER: [number, number] = [14.7333, 121.06]; // Barangay Greater Lagro
 const MAX_ZOOM = 19;
@@ -214,6 +215,7 @@ export default function HotspotMap({ hotspots }: { hotspots: Hotspot[] }) {
       className="h-full w-full"
       scrollWheelZoom
     >
+      <BarangayOutline />
       <TileLayer
         attribution="&copy; OpenStreetMap contributors"
         url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"

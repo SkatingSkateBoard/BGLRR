@@ -7,6 +7,8 @@ import { useEffect, useMemo } from 'react';
 import { divIcon, latLngBounds } from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { MapContainer, Marker, TileLayer, useMap } from 'react-leaflet';
+import BarangayOutline from '@/components/map/barangay-outline';
+import { GREATER_LAGRO_CENTER } from '@/lib/barangay';
 
 export type MapPin = { key: string; label: string; color: string; lat: number; lng: number };
 
@@ -41,11 +43,14 @@ function FitToPins({ pins }: { pins: MapPin[] }) {
 
 export default function TeamMap({ pins, className = 'h-80 w-full' }: { pins: MapPin[]; className?: string }) {
   const icons = useMemo(() => pins.map((p) => makeIcon(p.color, p.label)), [pins]);
-  const start: [number, number] = pins[0] ? [pins[0].lat, pins[0].lng] : [0, 0];
+  const start: [number, number] = pins[0]
+    ? [pins[0].lat, pins[0].lng]
+    : [GREATER_LAGRO_CENTER.lat, GREATER_LAGRO_CENTER.lng];
 
   return (
     <div className={`relative overflow-hidden rounded-2xl ${className}`}>
-      <MapContainer center={start} zoom={pins.length ? 16 : 2} style={{ height: '100%', width: '100%' }}>
+      <MapContainer center={start} zoom={pins.length ? 16 : 15} style={{ height: '100%', width: '100%' }}>
+        <BarangayOutline />
         <TileLayer
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'

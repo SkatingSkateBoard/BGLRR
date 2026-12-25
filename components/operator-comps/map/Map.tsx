@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { MapContainer, TileLayer, Marker, Popup, useMap } from "react-leaflet";
+import BarangayOutline from "@/components/map/barangay-outline";
 import L, { type LatLngTuple } from "leaflet";
 import "leaflet/dist/leaflet.css";
 
@@ -90,6 +91,7 @@ export default function Map({
         className="h-full w-full absolute inset-0 rounded-xl"
         attributionControl={false}
       >
+        <BarangayOutline />
         <TileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
           url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
