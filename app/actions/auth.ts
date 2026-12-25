@@ -148,3 +148,19 @@ isResidentVerified() {
 
   return { success: true, status: resident.status};
 }
+
+export async function forgotPassword(email: string) {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail) {
+    return { success: false, error: "Please enter your email address." };
+  }
+
+  const supabase = await createClient();
+  const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail);
+
+  if (error) {
+    return { success: false, error: error.message };
+  }
+
+  return { success: true };
+}
