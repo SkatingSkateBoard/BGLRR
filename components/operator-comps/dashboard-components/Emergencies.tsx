@@ -24,6 +24,7 @@ import {
   type OperatorCallSummary,
 } from "@/app/actions/operator-call-actions";
 import { useOperatorLocations } from "@/app/hooks/useOperatorLocation";
+import { useBackupLocations } from "@/app/hooks/useIncidentTeam";
 import type { LatLng } from "@/app/hooks/useLiveLocation";
 
 // Leaflet needs `window`, so the map loads on the client only.
@@ -264,6 +265,8 @@ export function EmergenciesScreen() {
 
   // ---- Live locations (Active rows only, view-only) -------------------------
   const liveEnabled = selectedRow?.status === "active";
+  // Backups' positions (read-only). The lead's pin comes from useOperatorLocations below.
+  const liveBackups = useBackupLocations(supabase, liveEnabled ? selectedId : null);
   const {
     mine: operatorFix,
     resident: liveResident,
@@ -498,6 +501,7 @@ export function EmergenciesScreen() {
                 incident={incident}
                 resident={residentPin}
                 responder={liveResponder}
+                backups={liveBackups}
                 operator={operatorFix}
                 focus={focus}
               />

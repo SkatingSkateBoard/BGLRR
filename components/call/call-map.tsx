@@ -8,8 +8,9 @@ import { MapContainer, Marker, Polyline, TileLayer, useMap, useMapEvents } from 
 
 type LatLng = { lat: number; lng: number };
 // 'incident' is the pinned emergency location. 'operator' is the "you are here" pin.
-type PinKey = 'incident' | 'resident' | 'responder' | 'operator';
-type Pin = { key: PinKey; lat: number; lng: number };
+type PinKey = 'incident' | 'resident' | 'responder' | 'operator' | 'backup';
+// `id` is only needed when a key repeats (several backups). It keeps React keys unique.
+type Pin = { key: PinKey; id?: string; lat: number; lng: number };
 type EdgePin = Pin & { x: number; y: number };
 type Focus = { lat: number; lng: number; nonce: number };
 
@@ -29,6 +30,7 @@ const PIN_STYLE: Record<PinKey, { color: string; label: string; icon: ReturnType
   resident: { color: '#dc2626', label: 'R', icon: makeIcon('#dc2626', 'R') },
   responder: { color: '#059669', label: 'RSP', icon: makeIcon('#059669', 'RSP') },
   operator: { color: '#7c3aed', label: 'YOU', icon: makeIcon('#7c3aed', 'YOU') },
+  backup: { color: '#d97706', label: 'BKP', icon: makeIcon('#d97706', 'BKP') },
 };
 
 /**
@@ -131,7 +133,7 @@ function EdgePins({ pins }: { pins: Pin[] }) {
       const style = PIN_STYLE[e.key];
       return (
         <button
-          key={e.key}
+          key={e.id ?? e.key}
           type="button"
           title={`Show ${style.label}`}
           onClick={() => map.panTo([e.lat, e.lng])}
@@ -153,11 +155,14 @@ function EdgePins({ pins }: { pins: Pin[] }) {
   );
 }
 
+const EMPTY_BACKUPS: LatLng[] = [];
+
 export default function CallMap({
   incident,
   resident,
   responder,
   operator,
+  backups = EMPTY_BACKUPS,
   route,
   routeKey,
   className = 'h-72 w-full',
@@ -167,6 +172,7 @@ export default function CallMap({
   resident: LatLng | null;
   responder: LatLng | null;
   operator?: LatLng | null;
+  backups?: LatLng[];
   route?: [number, number][] | null;
   routeKey?: unknown;
   className?: string;
@@ -178,8 +184,11 @@ export default function CallMap({
     if (resident) list.push({ key: 'resident', lat: resident.lat, lng: resident.lng });
     if (responder) list.push({ key: 'responder', lat: responder.lat, lng: responder.lng });
     if (operator) list.push({ key: 'operator', lat: operator.lat, lng: operator.lng });
+    backups.forEach((b, i) =>
+      list.push({ key: 'backup', id: `backup-${i}`, lat: b.lat, lng: b.lng })
+    );
     return list;
-  }, [incident, resident, responder, operator]);
+  }, [incident, resident, responder, operator, backups]);
 
   const points = useMemo(() => pins.map((p) => [p.lat, p.lng] as [number, number]), [pins]);
   const start: [number, number] = points[0] ?? [0, 0];
@@ -207,7 +216,7 @@ export default function CallMap({
         )}
 
         {pins.map((p) => (
-          <Marker key={p.key} position={[p.lat, p.lng]} icon={PIN_STYLE[p.key].icon} />
+          <Marker key={p.id ?? p.key} position={[p.lat, p.lng]} icon={PIN_STYLE[p.key].icon} />
         ))}
 
         <FitOnce points={points} />

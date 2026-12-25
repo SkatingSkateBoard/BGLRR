@@ -481,6 +481,7 @@ function CurrentIncident({
         myStatus={myStatus}
         incidentLat={lat}
         incidentLng={lng}
+        role={isLead ? 'lead' : 'backup'}
         onTeamUpdate={setTeam}
       />
       {isLead && <ResponderLocationShare key={`call-${emergency.id}`} emergencyId={emergency.id} />}

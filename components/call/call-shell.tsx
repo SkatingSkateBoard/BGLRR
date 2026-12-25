@@ -37,6 +37,8 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useLiveLocations, type LatLng, type Role } from '@/app/hooks/useLiveLocation';
+import TeamLocationShare, { type TeamSnapshot } from '@/components/responder-comps/team-location-share';
+import { freshBackupFixes } from '@/app/hooks/useIncidentTeam';
 
 // The map is client-only because Leaflet needs `window`.
 const CallMap = dynamic(() => import('@/components/call/call-map'), {
@@ -268,6 +270,14 @@ export default function CallShell({
   // ---- Location ------------------------------------------------------------
   const { mine, theirs } = useLiveLocations(supabase, roomKey, role, joined);
 
+  // Responder only: the lead sends team GPS during the call, and sees the backups' pins.
+  const teamEmergencyId = Number(roomKey.replace('emergency-', '')) || 0;
+  const [teamSnap, setTeamSnap] = useState<TeamSnapshot | null>(null);
+  const backups = useMemo(
+    () => (teamSnap ? freshBackupFixes(teamSnap.positions) : []),
+    [teamSnap]
+  );
+
   useEffect(() => {
     if (mine && onMyFix) onMyFix(mine);
   }, [mine, onMyFix]);
@@ -412,6 +422,16 @@ export default function CallShell({
 
   return (
     <CallPresenceContext.Provider value={presence}>
+      {role === 'responder' && teamEmergencyId > 0 && (
+        <TeamLocationShare
+          emergencyId={teamEmergencyId}
+          myStatus="on_scene"
+          incidentLat={null}
+          incidentLng={null}
+          role="lead"
+          onTeamUpdate={setTeamSnap}
+        />
+      )}
       <LiveKitRoom
         token={token ?? ''}
         serverUrl={serverUrl ?? ''}
@@ -490,6 +510,7 @@ export default function CallShell({
               canRoute={!!fetchRoute}
               hasRoute={routeState !== null}
               routeLine={remaining?.line ?? null}
+              backups={backups}
               routeKey={routeState}
               remainingM={remaining?.meters ?? null}
               arrivedNotice={arrivedNotice}
@@ -746,6 +767,7 @@ function MapPanel({
   canRoute,
   hasRoute,
   routeLine,
+  backups,
   routeKey,
   remainingM,
   arrivedNotice,
@@ -764,6 +786,7 @@ function MapPanel({
   canRoute: boolean;
   hasRoute: boolean;
   routeLine: [number, number][] | null;
+  backups: LatLng[];
   routeKey: unknown;
   remainingM: number | null;
   arrivedNotice: boolean;
@@ -780,7 +803,13 @@ function MapPanel({
   return (
     <div className="flex flex-col gap-4 p-4">
       <div className="overflow-hidden rounded-2xl">
-        <CallMap resident={resident} responder={responder} route={routeLine} routeKey={routeKey} />
+        <CallMap
+          resident={resident}
+          responder={responder}
+          backups={backups}
+          route={routeLine}
+          routeKey={routeKey}
+        />
       </div>
 
       {!mine && (

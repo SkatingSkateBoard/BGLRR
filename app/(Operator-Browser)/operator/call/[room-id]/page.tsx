@@ -24,6 +24,7 @@ import { useCallRecorder } from "@/app/hooks/useCallRecorder";
 import { useKrispNoiseFilter } from "@livekit/components-react/krisp";
 import { createClient } from "@/utils/supabase/client";
 import { useOperatorLocations } from "@/app/hooks/useOperatorLocation";
+import { useBackupLocations } from "@/app/hooks/useIncidentTeam";
 import {
   Mic,
   MicOff,
@@ -168,6 +169,7 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
   // ---- Live map: resident, responder, and this operator's own position ------
   const { mine: operatorFix, resident: residentFix, responder: responderFix } =
     useOperatorLocations(supabase, roomId, roomConnected);
+  const backupFixes = useBackupLocations(supabase, requestId > 0 ? requestId : null);
 
   // ---- Call summary from Supabase -------------------------------------------
   // Reloads when the emergency row changes, e.g. when a responder claims the call.
@@ -651,6 +653,7 @@ const handleFalseAlarm = async () => {
                   incident={incident}
                   resident={residentPin}
                   responder={responderFix}
+                  backups={backupFixes}
                   operator={operatorFix}
                 />
               </div>

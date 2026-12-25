@@ -8,7 +8,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createClient } from '@/utils/supabase/client';
 import { getTeamView } from '@/app/actions/responder-team';
 import { markArrived } from '@/app/actions/responder-arrival';
-import { useIncidentTeam, type TeamFix, type TeamPositions } from '@/app/hooks/useIncidentTeam';
+import {
+  useIncidentTeam,
+  type TeamFix,
+  type TeamPositions,
+  type TeamRole,
+} from '@/app/hooks/useIncidentTeam';
 import {
   ARRIVAL_CONFIRMATIONS,
   ARRIVAL_MAX_ACCURACY_M,
@@ -21,7 +26,7 @@ import {
   savePendingArrival,
 } from '@/lib/arrival-queue';
 
-// This responder's latest fix and the other team members' fixes. The dashboard uses it to rank distances.
+// This responder's latest fix and the other team members' fixes.
 export type TeamSnapshot = { me: TeamFix | null; positions: TeamPositions };
 
 type Props = {
@@ -29,6 +34,8 @@ type Props = {
   myStatus: 'en_route' | 'on_scene';
   incidentLat: number | null;
   incidentLng: number | null;
+  // Sent with every fix so the operator and the lead's call map know who is a backup.
+  role: TeamRole;
   // Must be a stable function (for example a state setter), or this will re-run every render.
   onTeamUpdate?: (snapshot: TeamSnapshot) => void;
 };
@@ -38,13 +45,14 @@ export default function TeamLocationShare({
   myStatus,
   incidentLat,
   incidentLng,
+  role,
   onTeamUpdate,
 }: Props) {
   const [supabase] = useState(() => createClient());
   const [responderId, setResponderId] = useState<number | null>(null);
-  const { me, positions } = useIncidentTeam(supabase, emergencyId, responderId);
+  const { me, positions } = useIncidentTeam(supabase, emergencyId, responderId, role);
 
-  // Report live positions up to the dashboard.
+  // Report live positions up (the lead's call page uses them to show backups).
   useEffect(() => {
     onTeamUpdate?.({ me, positions });
   }, [me, positions, onTeamUpdate]);

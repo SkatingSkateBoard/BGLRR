@@ -38,7 +38,8 @@ export default function IncidentTeamScreen({ emergencyId }: { emergencyId: numbe
   const [error, setError] = useState<string | null>(null);
 
   const responderId = view?.me.responderId ?? null;
-  const { positions, online, me } = useIncidentTeam(supabase, emergencyId, responderId);
+  const myRole = view?.me.role ?? null;
+  const { positions, online, me } = useIncidentTeam(supabase, emergencyId, responderId, myRole);
 
   // Load the team and the resident pin once.
   useEffect(() => {
