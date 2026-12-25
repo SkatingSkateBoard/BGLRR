@@ -29,7 +29,7 @@ import { haversineMeters } from '@/lib/haverSine';
 import IosLocationNotice from '@/components/responder-comps/ios-notify';
 import NativePush from '@/components/responder-comps/native-push';
 import NativeGps from '@/components/responder-comps/native-gps';
-import ResponderSettings from '@/components/responder-comps/responder-settings';
+import ResponderSettings, { SOUND_KEY } from '@/components/responder-comps/responder-settings';
 
 type Banner = { type: 'success' | 'error'; text: string } | null;
 type ResolveResult = { success: true } | { success: false; error: string };
@@ -166,7 +166,7 @@ export default function ResponderDashboardPage() {
 
           if (row.status === 'on-standby' && payload.old?.status !== 'on-standby') {
             const el = audioRef.current;
-            if (el) {
+            if (el && localStorage.getItem(SOUND_KEY) !== 'off') {
               el.currentTime = 0;
               el.play().catch(() => {});
             }
@@ -224,21 +224,6 @@ export default function ResponderDashboardPage() {
       supabase.removeChannel(channel);
     };
   }, [supabase, scheduleLoad]);
-
-  // Settings "Alarm sound": one tap plays the alarm, which also lets later alarms play on this device.
-  const testAlarm = () => {
-    const el = audioRef.current;
-    if (!el) return;
-    el.currentTime = 0;
-    el.play()
-      .then(() => {
-        setTimeout(() => {
-          el.pause();
-          el.currentTime = 0;
-        }, 4000);
-      })
-      .catch(() => setBanner({ type: 'error', text: 'Sound was blocked on this device.' }));
-  };
 
   // Claim a standby emergency, or join a claimed one as backup. The server decides the role.
   const handleClaim = async (id: number) => {
@@ -388,7 +373,6 @@ export default function ResponderDashboardPage() {
       <ResponderSettings
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
-        onTestAlarm={testAlarm}
       />
     </div>
   );

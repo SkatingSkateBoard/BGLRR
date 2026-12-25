@@ -6,28 +6,29 @@ import { CHANNELS, channelForCategory, soundForChannel } from "@/lib/push/channe
 
 // Sound files are copied from android/app/src/main/res/raw into public/sounds.
 const SOUND_DIR = "/sounds";
+const STORAGE_KEY = "bglrr-operator-alarm";
 
 // The universal backup is whatever alarm_universal maps to, so it stays in sync with the responder app.
 const UNIVERSAL_SOUND = soundForChannel("alarm_universal") ?? "fire_alarm";
 
-// Every file the operator can hear: the five category alarms (the backup is already one of them).
-const ALL_SOUNDS = Array.from(
-  new Set(CHANNELS.flatMap((c) => (c.sound ? [c.sound] : []))),
-);
+// Every file the operator can hear.
+const ALL_SOUNDS = Array.from(new Set(CHANNELS.flatMap((c) => (c.sound ? [c.sound] : []))));
 
 /**
- * Web alarm for the operator dashboard. Browsers only allow audio after a user
- * gesture, and each <audio> element must be unlocked on its own, so the button
- * unlocks everything and every later click on the page re-unlocks it.
- * Pending incidents ring the matching category sound, falling back to the
- * universal alarm when the category is unknown.
+ * Web alarm for the operator dashboard.
+ *
+ * Browsers only let audio play after a click on the page. So the alarm counts as
+ * "on" only after a click that the browser accepted. If the browser refuses,
+ * the screen says so and the next click tries again.
  */
 export function OperatorAlarm() {
   const [supabase] = React.useState(() => createClient());
-  // `wanted` is the saved choice ("on" in localStorage). `enabled` means it is actually armed,
-  // which needs one click after each page load because browsers block sound until then.
+
+  // wanted: the operator turned the alarm on (saved in this browser).
+  // armed: the browser accepted audio, so alarms will sound.
+  // blocked: the browser refused audio, most recently.
   const [wanted, setWanted] = React.useState(false);
-  const [enabled, setEnabled] = React.useState(false);
+  const [armed, setArmed] = React.useState(false);
   const [blocked, setBlocked] = React.useState(false);
   const [pulse, setPulse] = React.useState(false);
 
@@ -45,24 +46,28 @@ export function OperatorAlarm() {
     return el;
   }, []);
 
-  // Silent unlock: play, then pause. Skips anything already ringing so a click
-  // never cuts an alarm short. The volume check stops it pausing an alarm that
-  // started during the unlock.
-  const unlockAll = React.useCallback(() => {
+  // Plays each sound silently for a moment. Resolves true only if the browser allowed audio.
+  const unlockAll = React.useCallback(async (): Promise<boolean> => {
+    let ok = false;
     for (const file of ALL_SOUNDS) {
       const el = audioFor(file);
-      if (!el.paused) continue;
+      // Already playing means audio is allowed. Leave a real alarm alone.
+      if (!el.paused) {
+        ok = true;
+        continue;
+      }
       el.volume = 0;
-      el.play()
-        .then(() => {
-          if (el.volume === 0) {
-            el.pause();
-            el.currentTime = 0;
-            el.volume = 1;
-          }
-        })
-        .catch(() => {});
+      try {
+        await el.play();
+        el.pause();
+        el.currentTime = 0;
+        ok = true;
+      } catch {
+        // Refused: try the next file, which may also be refused.
+      }
+      el.volume = 1;
     }
+    return ok;
   }, [audioFor]);
 
   const flashIndicator = React.useCallback(() => {
@@ -74,48 +79,51 @@ export function OperatorAlarm() {
   // Restore the saved choice after a reload.
   React.useEffect(() => {
     try {
-      if (window.localStorage.getItem("bglrr-operator-alarm") === "on") setWanted(true);
+      if (window.localStorage.getItem(STORAGE_KEY) === "on") setWanted(true);
     } catch {
       /* storage can be blocked; the button still works */
     }
   }, []);
 
-  // Arms the alarm. Runs inside a click, so the browser allows audio.
-  const armNow = React.useCallback(() => {
-    unlockAll();
+  // Must run inside a click so the browser allows audio.
+  const arm = React.useCallback(async () => {
     flashIndicator();
-    setEnabled(true);
+    const ok = await unlockAll();
     setWanted(true);
+    setArmed(ok);
+    setBlocked(!ok);
     try {
-      window.localStorage.setItem("bglrr-operator-alarm", "on");
+      window.localStorage.setItem(STORAGE_KEY, "on");
     } catch {
       /* ignore */
     }
   }, [unlockAll, flashIndicator]);
 
-  // Saved as on but not armed yet: the first click anywhere on the page arms it.
+  // Wanted but not armed yet, or the browser refused: the next click anywhere arms it.
   React.useEffect(() => {
-    if (!wanted || enabled) return;
-    const onFirstClick = () => armNow();
-    window.addEventListener("pointerdown", onFirstClick, true);
-    return () => window.removeEventListener("pointerdown", onFirstClick, true);
-  }, [wanted, enabled, armNow]);
-
-  // Once armed, any click re-unlocks audio and flashes the indicator.
-  React.useEffect(() => {
-    if (!enabled) return;
+    if (!wanted || armed) return;
     const onPointer = () => {
-      unlockAll();
-      setBlocked(false);
-      flashIndicator();
+      void arm();
     };
     window.addEventListener("pointerdown", onPointer, true);
     return () => window.removeEventListener("pointerdown", onPointer, true);
-  }, [enabled, unlockAll, flashIndicator]);
+  }, [wanted, armed, arm]);
 
-  // Listen for new pending incidents and ring the matching sound.
+  // Once armed, a click re-allows audio if the browser had dropped it.
   React.useEffect(() => {
-    if (!enabled) return;
+    if (!armed) return;
+    const onPointer = async () => {
+      const ok = await unlockAll();
+      setBlocked(!ok);
+      if (ok) flashIndicator();
+    };
+    window.addEventListener("pointerdown", onPointer, true);
+    return () => window.removeEventListener("pointerdown", onPointer, true);
+  }, [armed, unlockAll, flashIndicator]);
+
+  // Listen for new pending incidents and ring the matching sound. Runs whenever the alarm is wanted.
+  React.useEffect(() => {
+    if (!wanted) return;
     let cancelled = false;
     let channel: ReturnType<typeof supabase.channel> | null = null;
 
@@ -135,7 +143,11 @@ export function OperatorAlarm() {
       el.currentTime = 0;
       el.play().then(
         () => setBlocked(false),
-        () => setBlocked(true),
+        () => {
+          // The browser refused. Say so; the next click re-arms.
+          setArmed(false);
+          setBlocked(true);
+        },
       );
     };
 
@@ -176,7 +188,7 @@ export function OperatorAlarm() {
       cancelled = true;
       if (channel) supabase.removeChannel(channel);
     };
-  }, [enabled, supabase, audioFor]);
+  }, [wanted, supabase, audioFor]);
 
   // Stop everything when the dashboard unmounts.
   React.useEffect(() => {
@@ -187,17 +199,15 @@ export function OperatorAlarm() {
     };
   }, []);
 
-  const turnOn = () => armNow();
-
   const turnOff = () => {
-    setEnabled(false);
+    setArmed(false);
     setWanted(false);
+    setBlocked(false);
     try {
-      window.localStorage.removeItem("bglrr-operator-alarm");
+      window.localStorage.removeItem(STORAGE_KEY);
     } catch {
       /* ignore */
     }
-    setBlocked(false);
     seenPending.current = new Set();
     for (const el of audios.current.values()) {
       el.pause();
@@ -205,44 +215,37 @@ export function OperatorAlarm() {
     }
   };
 
+  const isOn = armed && !blocked;
+
   return (
     <div className="px-4 py-3 border-t-2 border-gray-200 bg-white shrink-0">
-      {enabled ? (
-        <>
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <span
-                className={`h-2.5 w-2.5 shrink-0 rounded-full transition-all duration-200 ${
-                  pulse ? "bg-green-300 ring-4 ring-green-200" : "bg-green-500"
-                }`}
-              />
-              <p className="text-[13px] font-medium text-green-700 truncate">
-                Alarm is on
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={turnOff}
-              className="text-[12px] text-gray-500 hover:text-gray-800 hover:underline cursor-pointer"
-            >
-              Turn off
-            </button>
+      {isOn ? (
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <span
+              className={`h-2.5 w-2.5 shrink-0 rounded-full transition-all duration-200 ${
+                pulse ? "bg-green-300 ring-4 ring-green-200" : "bg-green-500"
+              }`}
+            />
+            <p className="text-[13px] font-medium text-green-700">Alarm on</p>
           </div>
-          {blocked && (
-            <p className="mt-1 text-[11px] text-amber-600">
-              Sound was blocked. Click anywhere on the page to resume.
-            </p>
-          )}
-        </>
+          <button
+            type="button"
+            onClick={turnOff}
+            className="text-[12px] text-gray-500 hover:text-gray-800 hover:underline cursor-pointer"
+          >
+            Turn off
+          </button>
+        </div>
       ) : wanted ? (
         <div>
           <div className="flex items-center gap-2">
             <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-amber-500" />
-            <p className="text-[13px] font-medium text-amber-700">Alarm is off until someone clicks.</p>
+            <p className="text-[13px] font-medium text-amber-700">
+              {blocked ? "Sound is blocked" : "Alarm is not on yet"}
+            </p>
           </div>
-          <p className="mt-1 text-[12px] text-amber-700">
-            Click anywhere on this page to turn the alarm on.
-          </p>
+          <p className="mt-1 text-[12px] text-amber-700">Click anywhere on this page to turn it on.</p>
           <button
             type="button"
             onClick={turnOff}
@@ -254,7 +257,7 @@ export function OperatorAlarm() {
       ) : (
         <button
           type="button"
-          onClick={turnOn}
+          onClick={() => void arm()}
           className="w-full rounded-lg bg-indigo-600 px-3 py-2 text-[13px] font-medium text-white hover:bg-indigo-700 cursor-pointer"
         >
           Turn alarm on

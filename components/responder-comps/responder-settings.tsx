@@ -17,8 +17,10 @@ type Message = { tone: 'ok' | 'bad'; text: string };
 type Props = {
   open: boolean;
   onClose: () => void;
-  onTestAlarm: () => void;
 };
+
+// Saved on this device. The dashboard reads the same key before it sounds the alarm.
+export const SOUND_KEY = 'bglrr-responder-sound';
 
 function urlBase64ToUint8Array(base64String: string) {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
@@ -87,8 +89,19 @@ function SettingRow({
   );
 }
 
-export default function ResponderSettings({ open, onClose, onTestAlarm }: Props) {
+export default function ResponderSettings({ open, onClose }: Props) {
   const [native, setNative] = useState(false);
+  const [soundOn, setSoundOn] = useState(true);
+
+  useEffect(() => {
+    setSoundOn(localStorage.getItem(SOUND_KEY) !== 'off');
+  }, []);
+
+  const toggleSound = () => {
+    const next = !soundOn;
+    localStorage.setItem(SOUND_KEY, next ? 'on' : 'off');
+    setSoundOn(next);
+  };
   const [notif, setNotif] = useState<Perm>('prompt');
   const [loc, setLoc] = useState<Perm>('prompt');
   const [busy, setBusy] = useState(false);
@@ -117,8 +130,21 @@ export default function ResponderSettings({ open, onClose, onTestAlarm }: Props)
         setNotif('unsupported');
       }
 
-      const geo = await navigator.permissions?.query({ name: 'geolocation' }).catch(() => null);
-      if (alive && geo) setLoc(geo.state as Perm);
+      if (Capacitor.isNativePlatform()) {
+        // The app's own location grant does not show in the web permission check, so ask for a
+        // recent fix instead. Success means on; a denial means blocked; anything else is "Turn on".
+        const state = await new Promise<Perm>((resolve) => {
+          navigator.geolocation.getCurrentPosition(
+            () => resolve('granted'),
+            (e) => resolve(e.code === 1 ? 'denied' : 'prompt'),
+            { maximumAge: 10 * 60_000, timeout: 8000 }
+          );
+        });
+        if (alive) setLoc(state);
+      } else {
+        const geo = await navigator.permissions?.query({ name: 'geolocation' }).catch(() => null);
+        if (alive && geo) setLoc(geo.state as Perm);
+      }
     })();
 
     return () => {
@@ -215,11 +241,6 @@ export default function ResponderSettings({ open, onClose, onTestAlarm }: Props)
     );
   };
 
-  const testAlarm = () => {
-    setMessage({ tone: 'ok', text: 'Playing the alarm sound. Tap once on each phone so alarms can play.' });
-    onTestAlarm();
-  };
-
   if (!open) return null;
 
   return (
@@ -285,9 +306,17 @@ export default function ResponderSettings({ open, onClose, onTestAlarm }: Props)
           />
           <SettingRow
             title="Alarm sound"
-            subtitle="Plays the alarm once. Do this on each phone so alarms can sound."
-            badge={<span className="rounded-full bg-blue-50 px-2.5 py-1 text-xs font-bold text-blue-700">Play</span>}
-            onClick={testAlarm}
+            subtitle="Sounds when a new emergency comes in while this page is open."
+            badge={
+              <span
+                className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-bold ${
+                  soundOn ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'
+                }`}
+              >
+                {soundOn ? 'On' : 'Off'}
+              </span>
+            }
+            onClick={toggleSound}
           />
         </div>
 
