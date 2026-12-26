@@ -135,7 +135,7 @@ export function EmergenciesScreen() {
     [],
   );
 
-  const nowMs = useNow(15000);
+  const nowMs = useNow(1000);
 
   // ---- Load and subscribe ---------------------------------------------------
   React.useEffect(() => {
