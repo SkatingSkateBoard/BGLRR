@@ -1,15 +1,18 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { createAdminClient } from "@/utils/supabase/server";
+import { createAdminClient, createClient } from "@/utils/supabase/server";
 import { isRole, TABLES, type Role } from "@/lib/accounts";
 
 type Result = { success: true; message: string } | { success: false; error: string };
 
-async function assertAdmin(): Promise<void> {
-  // TODO: Replace with your real admin check, e.g. read the session and confirm
-  // the user's app_metadata.role is "admin". Throw if not.
-  // Server actions can be called directly, so every action needs this.
+async function assertAdmin(): Promise<Result | null> {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user || user.app_metadata?.role !== "admin") {
+    return { success: false, error: "You are not allowed to do this." };
+  }
+  return null;
 }
 
 function field(formData: FormData, name: string) {
@@ -27,6 +30,9 @@ async function userIdFor(role: Role, id: number): Promise<string | null> {
 }
 
 export async function updateAccount(role: string, id: number, formData: FormData): Promise<Result> {
+    const denied = await assertAdmin();
+  if (denied) return denied;
+
   await assertAdmin();
   if (!isRole(role)) return { success: false, error: "Unknown account type." };
 
@@ -71,6 +77,8 @@ export async function updateAccount(role: string, id: number, formData: FormData
 }
 
 export async function resetPassword(role: string, id: number, formData: FormData): Promise<Result> {
+    const denied = await assertAdmin();
+  if (denied) return denied;
   await assertAdmin();
   if (!isRole(role)) return { success: false, error: "Unknown account type." };
 
