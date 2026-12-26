@@ -4,7 +4,7 @@ import * as webpush from 'web-push';
 import { createAdminClient, createClient } from '@/utils/supabase/server';
 import { notifyFcmResponders } from '@/lib/push/notify-responders';
 import { notifyFcmAnnouncement } from '@/lib/push/notify-announcements';
-import { userIdsToAlert, restingUserIds } from '@/lib/push/duty';
+import { userIdsToAlert } from '@/lib/push/duty';
 export interface EmergencyReqInput {
   id: number | string;
   category?: string;
@@ -19,24 +19,25 @@ export interface AnnouncementInput {
 
 // 1. Send VAPID push notifications to all responders (Unchanged)
 // 1. Send alarms. 'on_duty' is the first alert; 'resting' is the escalation after 60 seconds.
+// 1. Send alarms. 'on_duty' is the first alert. 'all' is a repeat sent to every responder.
 export async function notifyResponders(
   emergency: EmergencyReqInput,
-  mode: 'on_duty' | 'resting' = 'on_duty'
+  mode: 'on_duty' | 'all' = 'on_duty'
 ) {
   const supabaseAdmin = createAdminClient();
 
   let allowed: Set<string> | null;
-  if (mode === 'resting') {
-    allowed = await restingUserIds(supabaseAdmin);
+  if (mode === 'all') {
+    allowed = null;
   } else {
     allowed = await userIdsToAlert(supabaseAdmin, emergency.id);
-    // The escalation clock starts when the first alert goes out.
+    // Record when the alert went out. The repeat job uses this to decide when to alert again.
     await supabaseAdmin
       .from('tbl_emergency_req')
       .update({ standby_notified_at: new Date().toISOString() })
       .eq('id', emergency.id);
   }
-
+  
   await notifyFcmResponders(emergency, allowed);
 
   webpush.setVapidDetails(
