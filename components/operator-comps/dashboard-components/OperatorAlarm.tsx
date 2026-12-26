@@ -9,7 +9,7 @@ const SOUND_DIR = "/sounds";
 const STORAGE_KEY = "bglrr-operator-alarm";
 
 // The universal backup is whatever alarm_universal maps to, so it stays in sync with the responder app.
-const UNIVERSAL_SOUND = soundForChannel("alarm_universal") ?? "fire_alarm";
+const UNIVERSAL_SOUND = soundForChannel(channelForCategory()) ?? "fire_alarm";
 
 // Every file the operator can hear.
 const ALL_SOUNDS = Array.from(new Set(CHANNELS.flatMap((c) => (c.sound ? [c.sound] : []))));

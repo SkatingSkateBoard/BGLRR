@@ -21,7 +21,7 @@ import {
   type EmergencyRow,
   type MyIncident,
 } from '@/app/actions/responder';
-import { soundForChannel } from '@/lib/push/channels';
+import { channelForCategory, soundForChannel } from '@/lib/push/channels';
 import NotesPanel from '@/components/call/notes-panel';
 import ResponderLocationShare from '@/components/responder-comps/responder-location';
 import TeamLocationShare, { type TeamSnapshot } from '@/components/responder-comps/team-location-share';
@@ -38,7 +38,7 @@ type Tab = 'standby' | 'claimed';
 
 const VIBRATION_PATTERN = [250, 100, 250, 100, 250, 400, 700, 150, 700];
 // Universal alarm (same file as the Android alarm_universal channel).
-const ALARM_SOUND = `/sounds/${soundForChannel('alarm_universal') ?? 'fire_alarm'}.mp3`;
+const ALARM_SOUND = `/sounds/${soundForChannel(channelForCategory()) ?? 'fire_alarm'}.mp3`;
 const callKey = (id: number) => `responder-call-${id}`;
 
 function timeAgo(iso: string) {
