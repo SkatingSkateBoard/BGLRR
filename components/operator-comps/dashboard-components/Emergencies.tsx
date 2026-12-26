@@ -264,7 +264,7 @@ export function EmergenciesScreen() {
   const selectedRow = rows.find((r) => r.id === selectedId) ?? null;
 
   // ---- Live locations (Active rows only, view-only) -------------------------
-  const liveEnabled = selectedRow?.status === "active";
+    const liveEnabled = selectedRow?.status === "active" || selectedRow?.status === "resolving";
   // Backups' positions (read-only). The lead's pin comes from useOperatorLocations below.
   const liveBackups = useBackupLocations(supabase, liveEnabled ? selectedId : null);
   const {
