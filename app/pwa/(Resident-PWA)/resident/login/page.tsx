@@ -8,6 +8,7 @@ import { useState, useEffect } from "react";
 import type { FormEvent } from "react";
 import { useRouter } from "next/navigation";
 
+
 export default function ResidentLoginPage() {
   const router = useRouter();
 
@@ -122,7 +123,12 @@ export default function ResidentLoginPage() {
             />
 
             <div className="mb-5 font-bold text-blue-700 text-right w-full cursor-pointer hover:underline text-[14px]">
-              Forgot password?
+              <button
+                type="button"
+                onClick={() => router.push("/pwa/resident/forgot-password")}
+              >
+                Forgot password?
+              </button>
             </div>
 
             <button
