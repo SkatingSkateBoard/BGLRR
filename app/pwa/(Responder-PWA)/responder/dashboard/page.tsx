@@ -1,181 +1,698 @@
-"use client";
+'use client';
 
-//actions
-import { operatorOrResponderLogin } from "@/app/actions/auth";
+// Responder home screen.
+// - No incident: one screen with two tabs. "Not claimed": claim to become lead, who talks to the
+//   resident. "Claimed": join as backup, who shares location with the team only.
+// - On an incident: that incident's card replaces the tabs.
+// Alerts, location, alarm test and log out live in the settings sheet (gear icon).
 
-//deps
-import { useState, useEffect } from "react";
-import type { FormEvent } from "react";
-import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { Settings } from 'lucide-react';
+import { createClient } from '@/utils/supabase/client';
+import {
+  abortAssignment,
+  claimOrAssist,
+  getAssignmentDetails,
+  getResponderDashboard,
+  resolveEmergency,
+  type AssignmentDetails,
+  type EmergencyRow,
+  type MyIncident,
+} from '@/app/actions/responder';
+import { soundForChannel } from '@/lib/push/channels';
+import NotesPanel from '@/components/call/notes-panel';
+import ResponderLocationShare from '@/components/responder-comps/responder-location';
+import TeamLocationShare, { type TeamSnapshot } from '@/components/responder-comps/team-location-share';
+import { haversineMeters } from '@/lib/haverSine';
 import IosLocationNotice from '@/components/responder-comps/ios-notify';
-import ApkDownloadCard from "@/components/apk-download-card";
+import NativePush from '@/components/responder-comps/native-push';
+import NativeGps from '@/components/responder-comps/native-gps';
+import ResponderSettings, { SOUND_KEY } from '@/components/responder-comps/responder-settings';
 
-export default function ResponderLoginPage() {
+type Banner = { type: 'success' | 'error'; text: string } | null;
+type ResolveResult = { success: true } | { success: false; error: string };
+type Dashboard = { standby: EmergencyRow[]; assistable: EmergencyRow[]; mine: MyIncident | null };
+type Tab = 'standby' | 'claimed';
+
+const VIBRATION_PATTERN = [250, 100, 250, 100, 250, 400, 700, 150, 700];
+// Universal alarm (same file as the Android alarm_universal channel).
+const ALARM_SOUND = `/sounds/${soundForChannel('alarm_universal') ?? 'fire_alarm'}.mp3`;
+const callKey = (id: number) => `responder-call-${id}`;
+
+function timeAgo(iso: string) {
+  const mins = Math.floor(Math.max(0, Date.now() - new Date(iso).getTime()) / 60000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  return new Date(iso).toLocaleString('en-PH');
+}
+
+export default function ResponderDashboardPage() {
   const router = useRouter();
+  const [supabase] = useState(() => createClient());
 
-  const [identifier, setIdentifier] = useState("");
-  const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [bgHeight, setBgHeight] = useState<number>();
+  const [data, setData] = useState<Dashboard>({ standby: [], assistable: [], mine: null });
+  const [details, setDetails] = useState<AssignmentDetails | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState<number | null>(null);
+  const [banner, setBanner] = useState<Banner>(null);
+  const [openingCall, setOpeningCall] = useState(false);
+  const [tab, setTab] = useState<Tab>('standby');
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
-  async function handleLogin(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const mineIdRef = useRef<number | null>(null);
+  const refetchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tabSet = useRef(false);
 
-    setLoading(true);
-    setError("");
+  const { standby, assistable, mine } = data;
+  const mineId = mine?.emergency.id ?? null;
+  const mineRole = mine?.role ?? null;
 
-    try {
-      const result = await operatorOrResponderLogin(identifier, password);
-
-      if (!result.success) {
-        setLoading(false);
-        setError(result.error || "An error occurred during login.");
-        return;
-      }
-
-      // Redirect to /pwa so proxy.ts checks role and sends responder to /pwa/responder/dashboard
-      router.push("/pwa");
-      router.refresh();
-    } catch (err) {
-      setLoading(false);
-      setError("Something went wrong. Please try again.");
+  const load = useCallback(async () => {
+    const res = await getResponderDashboard();
+    if (res.success) {
+      setData({ standby: res.standby, assistable: res.assistable, mine: res.mine });
+    } else {
+      setBanner({ type: 'error', text: res.error });
     }
-  }
-
-  const moveToResidentLogin = () => {
-    router.push("/pwa/resident/login");
-  };
-
-  useEffect(() => {
-    const measure = () => setBgHeight(screen.height);
-    measure();
-    const onOrient = () => setTimeout(measure, 300);
-    window.addEventListener("orientationchange", onOrient);
-    return () => window.removeEventListener("orientationchange", onOrient);
+    setLoading(false);
   }, []);
 
-  return (
-    <main className="fixed left-0 top-0 h-lvh w-screen bg-white overflow-y-auto">
-      <IosLocationNotice />
-      <div
-        className="absolute left-0 top-0 h-lvh w-full"
-        style={{ height: bgHeight }}
-      >
-        <div className="absolute inset-0 bg-gradient-to-b from-[rgba(35,35,184,0.90)] to-white" />
-        <div className="absolute inset-0 bg-transparent bg-[radial-gradient(rgba(255,255,255,0.15)_2px,transparent_1px)] [background-size:24px_24px]" />
-      </div>
+  const scheduleLoad = useCallback(() => {
+    if (refetchTimer.current) clearTimeout(refetchTimer.current);
+    refetchTimer.current = setTimeout(load, 250);
+  }, [load]);
 
-      <div className="relative inset-0 flex items-center justify-center">
-        <div className="flex flex-col h-full place-items-center">
-          <div className="flex items-end gap-2 mb-auto mt-20">
-            <img
-              src="/icon_bgl.png"
-              className="flex flex-col items-center bg-white h-22 w-22 rounded-full object-cover"
-              alt="BGL Logo"
+  useEffect(() => {
+    mineIdRef.current = mineId;
+  }, [mineId]);
+
+  // Preload the alarm and load the dashboard.
+  useEffect(() => {
+    const el = new Audio(ALARM_SOUND);
+    el.preload = 'auto';
+    audioRef.current = el;
+    load();
+    return () => {
+      if (refetchTimer.current) clearTimeout(refetchTimer.current);
+    };
+  }, [load]);
+
+  // Open on whichever list has work: "Not claimed" first, otherwise "Claimed". Only on first load.
+  useEffect(() => {
+    if (loading || tabSet.current) return;
+    tabSet.current = true;
+    setTab(standby.length === 0 && assistable.length > 0 ? 'claimed' : 'standby');
+  }, [loading, standby.length, assistable.length]);
+
+  // This device's own position, read only while the lists are showing. It is used just to show
+  // "how far am I" on each card. Nothing is sent to the server.
+  const [here, setHere] = useState<{ lat: number; lng: number; ts: number } | null>(null);
+  const onLists = mine === null;
+  useEffect(() => {
+    if (!onLists || !navigator.geolocation) return;
+    const read = () => {
+      if (document.visibilityState !== 'visible') return;
+      navigator.geolocation.getCurrentPosition(
+        (pos) => setHere({ lat: pos.coords.latitude, lng: pos.coords.longitude, ts: Date.now() }),
+        () => {},
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
+      );
+    };
+    read();
+    const timer = setInterval(read, 60000);
+    return () => clearInterval(timer);
+  }, [onLists]);
+
+  // Lead only: resident details and operator notes.
+  useEffect(() => {
+    if (mineId === null || mineRole !== 'lead') {
+      setDetails(null);
+      return;
+    }
+    let cancelled = false;
+    getAssignmentDetails(mineId).then((res) => {
+      if (!cancelled) setDetails(res.success ? res.details : null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [mineId, mineRole]);
+
+  // A lead who already started this call on this device goes straight back to it.
+  useEffect(() => {
+    if (loading || mineId === null || mineRole !== 'lead') return;
+    const state = localStorage.getItem(callKey(mineId));
+    if (state === 'joined' || state === 'autojoin') {
+      setOpeningCall(true);
+      router.replace(`/pwa/responder/call/emergency-${mineId}`);
+    }
+  }, [mineId, mineRole, loading, router]);
+
+  // Realtime: new standby emergencies, the resident pin, and who is on which incident.
+  useEffect(() => {
+    const channel = supabase
+      .channel('responder-dashboard')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'tbl_emergency_req' },
+        (payload: any) => {
+          const row = payload.new ?? {};
+          const currentMineId = mineIdRef.current;
+
+          if (row.status === 'on-standby' && payload.old?.status !== 'on-standby') {
+            const el = audioRef.current;
+            if (el && localStorage.getItem(SOUND_KEY) !== 'off') {
+              el.currentTime = 0;
+              el.play().catch(() => {});
+            }
+            if (Notification.permission === 'granted' && document.visibilityState === 'hidden') {
+              navigator.serviceWorker.getRegistration('/sw.js').then((reg) => {
+                reg?.showNotification('🚨 Emergency Dispatch Alert', {
+                  body: row.resident_description || 'New emergency. Tap to claim.',
+                  tag: `emergency-${row.id}`,
+                  requireInteraction: true,
+                  renotify: true,
+                  vibrate: VIBRATION_PATTERN,
+                  data: { url: '/pwa/responder/dashboard' },
+                } as NotificationOptions);
+              });
+            }
+          }
+
+          // Resident pin on my incident: update in place, no full reload.
+          if (
+            payload.eventType === 'UPDATE' &&
+            currentMineId !== null &&
+            row.id === currentMineId &&
+            row.status === 'resolving'
+          ) {
+            setData((prev) =>
+              prev.mine && prev.mine.emergency.id === row.id
+                ? {
+                    ...prev,
+                    mine: {
+                      ...prev.mine,
+                      emergency: {
+                        ...prev.mine.emergency,
+                        current_latitude: row.current_latitude,
+                        current_longitude: row.current_longitude,
+                        updated_at: row.updated_at,
+                      },
+                    },
+                  }
+                : prev
+            );
+            return;
+          }
+
+          scheduleLoad();
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'tbl_emergency_responders' },
+        () => scheduleLoad()
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [supabase, scheduleLoad]);
+
+  // Claim a standby emergency, or join a claimed one as backup. The server decides the role.
+  const handleClaim = async (id: number) => {
+    setBusyId(id);
+    setBanner(null);
+    const res = await claimOrAssist(id);
+    if (res.success) {
+      setBanner({
+        type: 'success',
+        text: res.isLead
+          ? `You claimed #${id}. You're the lead and can talk to the resident.`
+          : `You joined #${id} as a backup.`,
+      });
+    } else {
+      setBanner({ type: 'error', text: res.error });
+    }
+    await load();
+    setBusyId(null);
+  };
+
+  const handleAbort = async (id: number) => {
+    if (!window.confirm('Step back from this emergency?')) return;
+    setBusyId(id);
+    setBanner(null);
+    const res = await abortAssignment(id);
+    setBanner(
+      res.success
+        ? { type: 'success', text: `You stepped back from #${id}.` }
+        : { type: 'error', text: res.error }
+    );
+    await load();
+    setBusyId(null);
+  };
+
+  // NotesPanel shows any error and keeps the draft if this fails.
+  const handleResolve = async (notes: string, photo: File | null): Promise<ResolveResult> => {
+    if (!mine || mine.role !== 'lead') {
+      return { success: false, error: 'Only the lead can resolve this emergency.' };
+    }
+    const id = mine.emergency.id;
+    setBusyId(id);
+    setBanner(null);
+    const res = await resolveEmergency(id, notes, photo);
+    setBusyId(null);
+    if (res.success) {
+      localStorage.removeItem(callKey(id));
+      setBanner({ type: 'success', text: `#${id} is resolved.` });
+      await load();
+    }
+    return res;
+  };
+
+  const handleJoinCall = (id: number) => {
+    localStorage.setItem(callKey(id), 'autojoin');
+    router.push(`/pwa/responder/call/emergency-${id}`);
+  };
+
+  if (openingCall) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-100 text-sm text-slate-500">
+        Opening your call…
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-100 pb-10 text-slate-900">
+      <header className="flex items-center justify-between bg-slate-900 px-5 pb-5 pt-6 text-white">
+        <div>
+          <p className="text-xs text-slate-400">Barangay Greater Lagro</p>
+          <h1 className="text-xl font-extrabold">Responder</h1>
+        </div>
+        <button
+          type="button"
+          onClick={() => setSettingsOpen(true)}
+          aria-label="Settings"
+          className="grid h-10 w-10 place-items-center rounded-xl border border-white/20 text-white"
+        >
+          <Settings size={20} />
+        </button>
+      </header>
+
+      <main className="space-y-5 p-4">
+        {/* Background GPS runs only while this responder is on an incident. */}
+        <NativeGps active={mine !== null} />
+        <NativePush />
+        <IosLocationNotice />
+
+        {banner && (
+          <div
+            role="status"
+            className={`rounded-2xl px-4 py-3 text-sm font-medium ${
+              banner.type === 'success' ? 'bg-emerald-50 text-emerald-800' : 'bg-red-50 text-red-800'
+            }`}
+          >
+            {banner.text}
+          </div>
+        )}
+
+        {loading ? (
+          <p className="text-sm text-slate-500">Loading…</p>
+        ) : mine ? (
+          <CurrentIncident
+            key={mine.emergency.id}
+            incident={mine}
+            details={details}
+            busy={busyId === mine.emergency.id}
+            onResolve={handleResolve}
+            onAbort={handleAbort}
+            onJoinCall={() => handleJoinCall(mine.emergency.id)}
+          />
+        ) : (
+          <section className="space-y-4">
+            <ListTabs
+              tab={tab}
+              standbyCount={standby.length}
+              claimedCount={assistable.length}
+              onChange={setTab}
             />
-            <div className="grid-row-2 text-white">
-              <p>Barangay Greater Lagro</p>
-              <p className="font-bold text-[34px] leading-tight">
-                Rapid Response
+            {tab === 'standby' ? (
+              <IncidentList
+                hint="Claim it to take the lead. You talk to the resident on the call."
+                empty="No emergencies waiting right now."
+                items={standby}
+                here={here}
+                actionLabel="Claim"
+                accent="red"
+                busyId={busyId}
+                onAction={handleClaim}
+              />
+            ) : (
+              <IncidentList
+                hint="A lead is already on the call. Join to help as a backup."
+                empty="No claimed emergencies right now."
+                items={assistable}
+                here={here}
+                actionLabel="Join as backup"
+                accent="sky"
+                busyId={busyId}
+                onAction={handleClaim}
+              />
+            )}
+          </section>
+        )}
+      </main>
+
+      <ResponderSettings
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+      />
+    </div>
+  );
+}
+
+/* ------------------------------ Tabs ------------------------------ */
+
+function ListTabs({
+  tab,
+  standbyCount,
+  claimedCount,
+  onChange,
+}: {
+  tab: Tab;
+  standbyCount: number;
+  claimedCount: number;
+  onChange: (tab: Tab) => void;
+}) {
+  const tabClass = (active: boolean) =>
+    `flex-1 rounded-xl py-2.5 text-sm font-bold transition ${
+      active ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
+    }`;
+
+  const pill = (count: number, tone: string) => (
+    <span
+      className={`ml-1.5 rounded-full px-2 py-0.5 text-xs font-bold ${
+        count > 0 ? tone : 'bg-slate-200 text-slate-600'
+      }`}
+    >
+      {count}
+    </span>
+  );
+
+  return (
+    <div role="tablist" className="flex gap-1 rounded-2xl bg-slate-200 p-1">
+      <button
+        role="tab"
+        aria-selected={tab === 'standby'}
+        type="button"
+        onClick={() => onChange('standby')}
+        className={tabClass(tab === 'standby')}
+      >
+        Not claimed
+        {pill(standbyCount, 'bg-red-600 text-white')}
+      </button>
+      <button
+        role="tab"
+        aria-selected={tab === 'claimed'}
+        type="button"
+        onClick={() => onChange('claimed')}
+        className={tabClass(tab === 'claimed')}
+      >
+        Claimed
+        {pill(claimedCount, 'bg-sky-600 text-white')}
+      </button>
+    </div>
+  );
+}
+
+/* ------------------------------ Current incident ------------------------------ */
+
+function CurrentIncident({
+  incident,
+  details,
+  busy,
+  onResolve,
+  onAbort,
+  onJoinCall,
+}: {
+  incident: MyIncident;
+  details: AssignmentDetails | null;
+  busy: boolean;
+  onResolve: (notes: string, photo: File | null) => Promise<ResolveResult>;
+  onAbort: (id: number) => void;
+  onJoinCall: () => void;
+}) {
+  const { emergency, role, myStatus } = incident;
+  const isLead = role === 'lead';
+  const lat = emergency.current_latitude;
+  const lng = emergency.current_longitude;
+  const hasPin = lat != null && lng != null;
+  const [team, setTeam] = useState<TeamSnapshot>({ me: null, positions: {} });
+
+  return (
+    <>
+      {/* Both roles share GPS with the team. Only the lead shares into the call. */}
+      <TeamLocationShare
+        key={`team-${emergency.id}`}
+        emergencyId={emergency.id}
+        myStatus={myStatus}
+        incidentLat={lat}
+        incidentLng={lng}
+        role={isLead ? 'lead' : 'backup'}
+        onTeamUpdate={setTeam}
+      />
+      {isLead && <ResponderLocationShare key={`call-${emergency.id}`} emergencyId={emergency.id} />}
+
+      <section
+        className={`space-y-4 rounded-3xl border-2 bg-white p-5 shadow-sm ${
+          isLead ? 'border-emerald-500' : 'border-sky-500'
+        }`}
+      >
+        <div className="flex items-center justify-between">
+          <span
+            className={`rounded-full px-3 py-1 text-xs font-bold text-white ${
+              isLead ? 'bg-emerald-600' : 'bg-sky-600'
+            }`}
+          >
+            {isLead ? 'You are the lead' : 'You are backing up'}
+          </span>
+          <span className="text-xs text-slate-500">
+            #{emergency.id} · {timeAgo(emergency.created_at)}
+          </span>
+        </div>
+
+        <div>
+          <p className="text-lg font-extrabold uppercase">{emergency.category}</p>
+          <p className="mt-1 text-sm leading-relaxed text-slate-700">
+            {emergency.resident_description || 'No description.'}
+          </p>
+        </div>
+
+        {hasPin && <DistanceRanking pin={{ lat, lng }} team={team} />}
+
+        {emergency.emergency_clip && <ClipPlayer src={emergency.emergency_clip} />}
+
+        {isLead ? (
+          <div className="space-y-3 rounded-2xl bg-slate-50 p-4">
+            <div>
+              <p className="text-xs font-bold uppercase text-slate-500">Resident</p>
+              <p className="mt-1 font-semibold">{details?.resident?.name ?? 'Loading…'}</p>
+              {details?.resident?.contact && (
+                <a href={`tel:${details.resident.contact}`} className="text-sm font-semibold text-emerald-700">
+                  {details.resident.contact}
+                </a>
+              )}
+            </div>
+            <div>
+              <p className="text-xs font-bold uppercase text-slate-500">Operator notes</p>
+              <p className="mt-1 whitespace-pre-wrap text-sm text-slate-700">
+                {details === null ? 'Loading…' : details.operatorNotes?.trim() || 'No operator notes.'}
               </p>
-              <span className="inline-block mt-1 px-2.5 py-0.5 text-xs font-bold uppercase tracking-wider bg-[rgb(237,41,44)] text-white rounded-md">
-                Responder Portal
-              </span>
             </div>
           </div>
+        ) : (
+          <p className="rounded-2xl bg-sky-50 p-4 text-sm text-sky-900">
+            The lead is on the call with the resident. You are sharing your location with the team.
+          </p>
+        )}
 
-          <form
-            onSubmit={handleLogin}
-            className="bg-white/0 flex flex-col p-7 w-screen md:w-115 text-white mt-10 mb-30"
+        <div className="grid grid-cols-2 gap-2">
+          {hasPin && (
+            <a
+              href={`https://www.google.com/maps?q=${lat},${lng}`}
+              target="_blank"
+              rel="noreferrer"
+              className="rounded-2xl border border-slate-200 py-3 text-center text-sm font-bold text-slate-800"
+            >
+              Open pin in Maps
+            </a>
+          )}
+          <Link
+            href={`/pwa/responder/incident/emergency-${emergency.id}`}
+            className="rounded-2xl border border-slate-200 py-3 text-center text-sm font-bold text-slate-800"
           >
-            {error && (
-              <p className="text-red-500 font-bold text-[14px] mb-4 bg-white/90 p-2 rounded-xl text-center shadow-sm">
-                {error}
+            Team map
+          </Link>
+        </div>
+
+        {isLead ? (
+          <>
+            <button
+              type="button"
+              onClick={onJoinCall}
+              className="w-full rounded-2xl bg-slate-900 py-3.5 text-sm font-bold text-white"
+            >
+              Join voice call
+            </button>
+            <NotesPanel key={emergency.id} emergencyId={emergency.id} onResolve={onResolve} />
+          </>
+        ) : (
+          <button
+            type="button"
+            onClick={() => onAbort(emergency.id)}
+            disabled={busy}
+            className="w-full rounded-2xl border border-red-200 py-3 text-sm font-bold text-red-700 disabled:opacity-50"
+          >
+            {busy ? 'Stepping back…' : 'Step back'}
+          </button>
+        )}
+      </section>
+    </>
+  );
+}
+
+/* ------------------------------ Distance ranking ------------------------------ */
+
+// A fix older than this is treated as missing.
+const FRESH_MS = 2 * 60 * 1000;
+
+function formatDistance(meters: number) {
+  return meters < 1000 ? `${Math.round(meters)} m` : `${(meters / 1000).toFixed(1)} km`;
+}
+
+// Ranks the responders on this incident (lead and backups) by distance to the resident's pin.
+// Uses only the fixes the team already receives during the incident. Nothing extra is sent.
+function DistanceRanking({ pin, team }: { pin: { lat: number; lng: number }; team: TeamSnapshot }) {
+  const now = Date.now();
+  const me = team.me && now - team.me.ts < FRESH_MS ? team.me : null;
+  const others = Object.values(team.positions).filter((f) => now - f.ts < FRESH_MS);
+
+  if (!me) {
+    return (
+      <p className="rounded-2xl bg-slate-50 p-4 text-sm text-slate-600">
+        Getting your location to work out the distance…
+      </p>
+    );
+  }
+
+  const myDistance = haversineMeters(me, pin);
+
+  if (others.length === 0) {
+    return (
+      <p className="rounded-2xl bg-slate-50 p-4 text-sm text-slate-600">
+        You are {formatDistance(myDistance)} from the resident. Waiting for teammates to share their location.
+      </p>
+    );
+  }
+
+  const closerCount = others.filter((f) => haversineMeters(f, pin) < myDistance).length;
+
+  if (closerCount === 0) {
+    return (
+      <p className="rounded-2xl bg-emerald-50 p-4 text-sm font-semibold text-emerald-900">
+        You are the closest responder, {formatDistance(myDistance)} from the resident.
+      </p>
+    );
+  }
+
+  return (
+    <p className="rounded-2xl bg-sky-50 p-4 text-sm text-sky-900">
+      You are {formatDistance(myDistance)} from the resident. {closerCount}{' '}
+      {closerCount === 1 ? 'teammate is' : 'teammates are'} closer.
+    </p>
+  );
+}
+
+/* ------------------------------ Lists ------------------------------ */
+
+function IncidentList({
+  hint,
+  empty,
+  items,
+  here,
+  actionLabel,
+  accent,
+  busyId,
+  onAction,
+}: {
+  hint: string;
+  empty: string;
+  items: EmergencyRow[];
+  here: { lat: number; lng: number } | null;
+  actionLabel: string;
+  accent: 'red' | 'sky';
+  busyId: number | null;
+  onAction: (id: number) => void;
+}) {
+  const border = accent === 'red' ? 'border-red-500' : 'border-sky-500';
+  const button = accent === 'red' ? 'bg-red-600' : 'bg-sky-600';
+
+  return (
+    <div className="space-y-3">
+      <p className="px-1 text-xs text-slate-500">{hint}</p>
+
+      {items.length === 0 ? (
+        <div className="rounded-3xl border border-dashed border-slate-300 bg-white px-6 py-10 text-center text-sm text-slate-500">
+          {empty}
+        </div>
+      ) : (
+        items.map((item) => (
+          <article
+            key={item.id}
+            className={`space-y-3 rounded-3xl border-l-[6px] ${border} bg-white p-5 shadow-sm`}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-bold uppercase">{item.category}</span>
+              <span className="text-xs text-slate-500">
+                #{item.id} · {timeAgo(item.created_at)}
+              </span>
+            </div>
+            <p className="text-sm leading-relaxed text-slate-700">
+              {item.resident_description || 'No description.'}
+            </p>
+            {here && item.current_latitude != null && item.current_longitude != null && (
+              <p className="text-xs font-semibold text-slate-600">
+                {formatDistance(
+                  haversineMeters(here, { lat: item.current_latitude, lng: item.current_longitude })
+                )}{' '}
+                from the resident
               </p>
             )}
-
-            <label htmlFor="identifier">Responder Email or Username</label>
-            <input
-              type="text"
-              id="identifier"
-              name="identifier"
-              placeholder="responder@bglrr.ph or Responder-1"
-              autoComplete="username"
-              autoCapitalize="none"
-              spellCheck={false}
-              value={identifier}
-              onChange={(e) => setIdentifier(e.target.value)}
-              required
-              className="text-[14px] mb-2 p-2 border border-white rounded-[3vw] md:rounded-xl focus:outline-none w-full h-12 bg-white/20"
-            />
-
-            <label htmlFor="password">Password</label>
-            <input
-              type="password"
-              id="password"
-              name="password"
-              placeholder="Password"
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-              className="text-[14px] p-2 border border-white rounded-[3vw] md:rounded-xl focus:outline-none w-full h-12 bg-white/20"
-            />
-
-            <div className="mb-5 font-bold text-blue-700 text-right w-full cursor-pointer hover:underline text-[14px]">
-              Forgot password?
-            </div>
-
+            {item.emergency_clip && <ClipPlayer src={item.emergency_clip} />}
             <button
-              type="submit"
-              disabled={loading}
-              className="shadow-md/20 cursor-pointer mt-4 mb-3 bg-[rgb(237,41,44)] hover:bg-red-700 disabled:bg-gray-400 text-[16px] text-white font-bold py-2 px-4 rounded-[3vw] md:rounded-xl w-full h-13"
+              type="button"
+              onClick={() => onAction(item.id)}
+              disabled={busyId === item.id}
+              className={`w-full rounded-2xl ${button} py-3.5 text-sm font-bold text-white disabled:opacity-50`}
             >
-              {loading ? "Logging in..." : "Responder Login"}
+              {busyId === item.id ? 'Working…' : actionLabel}
             </button>
+          </article>
+        ))
+      )}
+    </div>
+  );
+}
 
-            <div className="mt-3 text-black text-center w-full text-[13px]">
-              Responder accounts are issued by Barangay Admin.
-            </div>
-
-            {/* Switch back to Resident Login */}
-            <div className="mt-5 text-center">
-              <button
-                type="button"
-                onClick={moveToResidentLogin}
-                className="text-blue-800 font-bold underline cursor-pointer text-[14px] hover:text-blue-950"
-              >
-                Not a responder? Back to Resident Login
-              </button>
-            </div>
-
-            {/* Bottom Support Information Section */}
-            <div className="flex flex-col items-center mt-8">
-              <p className="text-black font-bold mb-1">Dispatch Support</p>
-              <div className="flex flex-row gap-1 justify-center px-2">
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  strokeWidth={1.5}
-                  stroke="black"
-                  className="size-6"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 0 0 2.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 0 1-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 0 0-1.091-.852H4.5A2.25 2.25 0 0 0 2.25 4.5v2.25Z"
-                  />
-                </svg>
-                <p className="text-center text-black">0987 654 3210</p>
-              </div>
-            </div>
-          </form>
-
-          <ApkDownloadCard />
-        </div>
-      </div>
-    </main>
+function ClipPlayer({ src }: { src: string }) {
+  return (
+    <video src={src} controls playsInline preload="metadata" className="max-h-64 w-full rounded-2xl bg-black" />
   );
 }

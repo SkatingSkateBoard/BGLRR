@@ -93,7 +93,7 @@ export default function ResidentLoginPage() {
 
           <form
             onSubmit={handleLogin}
-            className="bg-white/0 flex flex-col p-7 w-screen md:w-115 text-white mt-10 mb-30"
+            className="bg-white/0 flex flex-col p-7 w-screen md:w-115 text-white mt-10 mb-6"
           >
             {error && (
               <p className="text-red-500 font-bold text-[14px] mb-4 bg-white/90 p-2 rounded-xl text-center shadow-sm">
@@ -186,7 +186,7 @@ export default function ResidentLoginPage() {
             </div>
           </form>
 
-          <ApkDownloadCard />
+          <ApkDownloadCard placement="login" />
         </div>
       </div>
     </main>

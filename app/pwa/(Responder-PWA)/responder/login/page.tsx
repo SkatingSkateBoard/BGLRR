@@ -56,7 +56,7 @@ export default function ResponderLoginPage() {
   }, []);
 
   return (
-    <main className="fixed left-0 top-0 h-lvh w-screen bg-white overflow-hidden">
+    <main className="fixed left-0 top-0 h-lvh w-screen bg-white overflow-y-auto">
       <IosLocationNotice />
       <div
         className="absolute left-0 top-0 h-lvh w-full"
@@ -87,7 +87,7 @@ export default function ResponderLoginPage() {
 
           <form
             onSubmit={handleLogin}
-            className="bg-white/0 flex flex-col p-7 w-screen md:w-115 text-white mt-10 mb-30"
+            className="bg-white/0 flex flex-col p-7 w-screen md:w-115 text-white mt-10 mb-6"
           >
             {error && (
               <p className="text-red-500 font-bold text-[14px] mb-4 bg-white/90 p-2 rounded-xl text-center shadow-sm">
@@ -172,9 +172,10 @@ export default function ResponderLoginPage() {
               </div>
             </div>
           </form>
+
+          <ApkDownloadCard placement="login" />
         </div>
       </div>
-       <ApkDownloadCard />
     </main>
   );
 }
