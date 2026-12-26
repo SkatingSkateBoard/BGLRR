@@ -5,6 +5,7 @@
 import { createClient, createAdminClient } from "@/utils/supabase/server";
 import { AccessToken, LiveKitAPI } from "livekit-server-sdk";
 import { isInsideBarangay } from "@/lib/barangay";
+import { reverseLabel } from "@/lib/rev-geocode";
 const ACTIVE_STATUSES = ["pending", "active","on-standby", "resolving"];
 type EmergencyData = {
   id: number;
@@ -101,7 +102,14 @@ export async function createEmergencyRequest(
     const isNewRequest = !existingReq;
 
     if (!existingReq) {
-        const { data, error } = await supabase
+      // One lookup only: the pin if there is one, otherwise the reporter's GPS.
+      const locationLabel = pinned
+        ? await reverseLabel(pinned.latitude, pinned.longitude)
+        : coords
+          ? await reverseLabel(coords.latitude, coords.longitude)
+          : null;
+
+      const { data, error } = await supabase
         .from("tbl_emergency_req")
         .insert({
           resident_id: resident.id,
@@ -112,6 +120,8 @@ export async function createEmergencyRequest(
           isPinned: pinned !== null,
           pinned_latitude: pinned?.latitude ?? null,
           pinned_longitude: pinned?.longitude ?? null,
+          // The pin is the emergency location when there is one; otherwise use the reporter's GPS.
+          location_label: locationLabel,
           resident_description: description,
           emergency_clip: null,
         })
