@@ -8,6 +8,7 @@ import { useState, useEffect } from "react";
 import type { FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import IosLocationNotice from '@/components/responder-comps/ios-notify';
+import ApkDownloadCard from "@/components/apk-download-card";
 
 export default function ResponderLoginPage() {
   const router = useRouter();
