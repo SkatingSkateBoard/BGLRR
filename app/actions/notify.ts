@@ -4,6 +4,7 @@ import * as webpush from 'web-push';
 import { createAdminClient, createClient } from '@/utils/supabase/server';
 import { notifyFcmResponders } from '@/lib/push/notify-responders';
 import { notifyFcmAnnouncement } from '@/lib/push/notify-announcements';
+import { userIdsToAlert, restingUserIds } from '@/lib/push/duty';
 export interface EmergencyReqInput {
   id: number | string;
   category?: string;
@@ -17,23 +18,45 @@ export interface AnnouncementInput {
 }
 
 // 1. Send VAPID push notifications to all responders (Unchanged)
-export async function notifyResponders(emergency: EmergencyReqInput) {
-  await notifyFcmResponders(emergency);
+// 1. Send alarms. 'on_duty' is the first alert; 'resting' is the escalation after 60 seconds.
+export async function notifyResponders(
+  emergency: EmergencyReqInput,
+  mode: 'on_duty' | 'resting' = 'on_duty'
+) {
+  const supabaseAdmin = createAdminClient();
+
+  let allowed: Set<string> | null;
+  if (mode === 'resting') {
+    allowed = await restingUserIds(supabaseAdmin);
+  } else {
+    allowed = await userIdsToAlert(supabaseAdmin, emergency.id);
+    // The escalation clock starts when the first alert goes out.
+    await supabaseAdmin
+      .from('tbl_emergency_req')
+      .update({ standby_notified_at: new Date().toISOString() })
+      .eq('id', emergency.id);
+  }
+
+  await notifyFcmResponders(emergency, allowed);
+
   webpush.setVapidDetails(
     process.env.VAPID_SUBJECT!,
     process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY!,
     process.env.VAPID_PRIVATE_KEY!
   );
-  const supabaseAdmin = createAdminClient();
 
   const { data: rows, error } = await supabaseAdmin
     .from('tbl_push_subscriptions')
-    .select('id, endpoint, p256dh, auth')
+    .select('id, user_id, endpoint, p256dh, auth')
     .eq('role', 'responder');
 
   if (error || !rows?.length) {
     return { success: false, sentCount: 0, error: error?.message };
   }
+
+  const targets = rows.filter(
+    (row) => allowed === null || (row.user_id != null && allowed.has(row.user_id as string))
+  );
 
   const categoryLabel = emergency.category
     ? emergency.category.toUpperCase()
@@ -52,7 +75,7 @@ export async function notifyResponders(emergency: EmergencyReqInput) {
   let sentCount = 0;
 
   await Promise.all(
-    rows.map(async (row) => {
+    targets.map(async (row) => {
       try {
         await webpush.sendNotification(
           {
