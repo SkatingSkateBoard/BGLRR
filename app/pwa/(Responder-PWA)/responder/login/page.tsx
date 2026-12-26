@@ -173,6 +173,7 @@ export default function ResponderLoginPage() {
           </form>
         </div>
       </div>
+       <ApkDownloadCard />
     </main>
   );
 }

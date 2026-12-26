@@ -41,3 +41,8 @@ yarn-error.log*
 next-env.d.ts
 
 .claude/settings.local.json
+
+# Release signing key and passwords. Never commit these.
+android/keystore/
+android/keystore.properties
+*.jks

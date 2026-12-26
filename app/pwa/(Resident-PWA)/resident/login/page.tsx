@@ -7,7 +7,7 @@ import { login } from "@/app/actions/auth";
 import { useState, useEffect } from "react";
 import type { FormEvent } from "react";
 import { useRouter } from "next/navigation";
-
+import ApkDownloadCard from "@/components/apk-download-card";
 
 export default function ResidentLoginPage() {
   const router = useRouter();
@@ -67,6 +67,7 @@ export default function ResidentLoginPage() {
   }, []);
 
   return (
+
     <main className="fixed left-0 top-0 h-lvh w-screen bg-white overflow-hidden">
       <div
         className="absolute left-0 top-0 h-lvh w-full"
@@ -186,6 +187,7 @@ export default function ResidentLoginPage() {
           </form>
         </div>
       </div>
+      <ApkDownloadCard />
     </main>
   );
 }
