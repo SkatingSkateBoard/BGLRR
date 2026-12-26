@@ -17,17 +17,14 @@ function ForgotPasswordForm() {
 
   const linkFailed = params.get("error") === "link";
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (loading) return;
 
     setLoading(true);
     setError("");
 
-    // Sent from the browser so the verifier is saved in this browser's cookies.
-    const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
-      redirectTo: `${window.location.origin}/pwa/resident/reset-password`,
-    });
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase());
 
     setLoading(false);
 

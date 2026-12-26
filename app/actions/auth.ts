@@ -2,7 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { createClient, createAdminClient } from "@/utils/supabase/server";
-import { headers } from "next/headers";
+
 type Role = 'operator' | 'resident' | 'responder' | 'admin'
 
 export async function logout(role?: Role, fcmToken?: string) {
@@ -147,25 +147,4 @@ isResidentVerified() {
   }
 
   return { success: true, status: resident.status};
-}
-
-export async function forgotPassword(email: string) {
-  const cleanEmail = email.trim().toLowerCase();
-  if (!cleanEmail) {
-    return { success: false, error: "Please enter your email address." };
-  }
-
-  const h = await headers();
-  const origin = h.get("origin") ?? `https://${h.get("host")}`;
-
-  const supabase = await createClient();
-  const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
-    redirectTo: `${origin}/pwa/resident/reset-password`,
-  });
-
-  if (error) {
-    return { success: false, error: error.message };
-  }
-
-  return { success: true };
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/utils/supabase/client";
@@ -10,40 +10,21 @@ const supabase = createClient();
 export default function ResetPasswordPage() {
   const router = useRouter();
 
-  const [email, setEmail] = useState("");
+  const [checking, setChecking] = useState(true);
+  const [hasSession, setHasSession] = useState(false);
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
-  const [checking, setChecking] = useState(true);
 
-  // Guard so the one-time code is only exchanged once.
-  const exchanged = useRef(false);
-
-  // The emailed link carries a one-time code. Trade it for a session here.
+  // The confirm route has already signed the user into a recovery session.
   useEffect(() => {
-    if (exchanged.current) return;
-    exchanged.current = true;
-
-    (async () => {
-      const code = new URLSearchParams(window.location.search).get("code");
-      if (code) {
-        const { error } = await supabase.auth.exchangeCodeForSession(code);
-        if (error) {
-          // Temporary: shows the real reason while we debug production. Remove the reason later.
-          setError(`This reset link is invalid or has expired. (${error.message})`);
-        }
-        // Remove the code from the address bar.
-        window.history.replaceState({}, "", window.location.pathname);
-      }
-
-      const { data: userData } = await supabase.auth.getUser();
-      if (userData.user?.email) setEmail(userData.user.email);
-
+    supabase.auth.getUser().then(({ data, error }) => {
+      setHasSession(!error && !!data.user);
       setChecking(false);
-    })();
+    });
   }, []);
 
   async function handleReset(event: FormEvent<HTMLFormElement>) {
@@ -74,9 +55,7 @@ export default function ResetPasswordPage() {
     // Sign out so the user logs in with the new password.
     await supabase.auth.signOut();
     setMessage("Password updated. You can now log in with your new password.");
-    setTimeout(() => {
-      router.push("/pwa/resident/login");
-    }, 1500);
+    setTimeout(() => router.push("/pwa/resident/login"), 1500);
   }
 
   const inputClass =
@@ -108,14 +87,6 @@ export default function ResetPasswordPage() {
           >
             <div className="mb-7 text-center">
               <h1 className="text-2xl font-bold text-blue-900">Reset your password</h1>
-              <p className="mt-2 text-sm leading-relaxed text-gray-700">
-                Enter your new password below.
-              </p>
-              {email && (
-                <p className="mt-3 text-sm font-semibold text-blue-900">
-                  Resetting password for {email}
-                </p>
-              )}
             </div>
 
             {error && (
@@ -131,6 +102,10 @@ export default function ResetPasswordPage() {
 
             {checking ? (
               <p className="text-center text-sm text-gray-700">Checking your link...</p>
+            ) : !hasSession ? (
+              <p role="alert" className="mb-4 rounded-xl bg-red-100 p-3 text-center text-sm font-semibold text-red-700 shadow-sm">
+                This reset link is invalid or has expired. Request a new one.
+              </p>
             ) : (
               <>
                 <label htmlFor="new-password" className="mb-2 block text-sm font-semibold text-blue-900">
@@ -189,10 +164,10 @@ export default function ResetPasswordPage() {
 
             <button
               type="button"
-              onClick={() => router.push("/pwa/resident/login")}
+              onClick={() => router.push(hasSession || checking ? "/pwa/resident/login" : "/pwa/resident/forgot-password")}
               className="mt-3 h-12 w-full cursor-pointer rounded-xl bg-[rgb(32,32,162)] px-4 py-2 text-sm font-bold text-white shadow-md hover:bg-blue-800"
             >
-              Back to login
+              {!checking && !hasSession ? "Request a new link" : "Back to login"}
             </button>
           </form>
         </div>
