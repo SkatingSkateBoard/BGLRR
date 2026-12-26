@@ -235,7 +235,7 @@ export default function AnalyticsDashboard() {
   const stale = data !== null && dataKey !== range.key;
 
   const kpis = data?.kpis;
-  // The analytics function counts resolved reports only.
+  // Totals include every report in the range. Charts and averages use resolved reports only.
   const resolvedCount = kpis?.resolved_count ?? 0;
   const hasResolved = resolvedCount > 0;
 
@@ -310,7 +310,7 @@ export default function AnalyticsDashboard() {
         <div>
           <h1 className="text-xl font-bold text-gray-900">Overview</h1>
           <p className="text-[13px] text-gray-500">
-            Resolved reports · {periodLabel}
+            Reports · {periodLabel}
             {stale && <span className="text-gray-400"> · Updating…</span>}
           </p>
         </div>
@@ -388,9 +388,9 @@ export default function AnalyticsDashboard() {
       ) : (
         <div className={`grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4 ${dim}`}>
           <KpiCard
-            title="Resolved reports"
-            value={resolvedCount.toLocaleString()}
-            sub={hasResolved ? periodLabel : `No resolved reports · ${periodLabel}`}
+            title="Total reports"
+            value={(kpis?.total_reports ?? 0).toLocaleString()}
+            sub={`${resolvedCount} resolved · ${kpis?.cancelled_count ?? 0} cancelled`}
           />
           <KpiCard
             title="Peak period"
