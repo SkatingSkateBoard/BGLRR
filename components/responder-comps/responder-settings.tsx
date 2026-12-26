@@ -10,6 +10,7 @@ import { logout } from '@/app/actions/auth';
 import { savePushSubscription } from '@/app/actions/notify';
 import { getDeviceToken } from '@/lib/native-push-token';
 import { stopNativeGps } from '@/lib/native-gps';
+import AlarmSettings from '@/components/responder-comps/alarm-settings';
 
 type Perm = 'granted' | 'denied' | 'prompt' | 'unsupported';
 type Message = { tone: 'ok' | 'bad'; text: string };
@@ -318,6 +319,9 @@ export default function ResponderSettings({ open, onClose }: Props) {
             }
             onClick={toggleSound}
           />
+        </div>
+        <div className="mb-5">
+          <AlarmSettings />
         </div>
 
         <p className="mb-2 px-1 text-xs font-bold uppercase tracking-wider text-slate-400">Location</p>
