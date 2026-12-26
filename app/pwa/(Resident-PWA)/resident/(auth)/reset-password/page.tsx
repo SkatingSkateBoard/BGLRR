@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/utils/supabase/client";
@@ -10,6 +10,7 @@ const supabase = createClient();
 export default function ResetPasswordPage() {
   const router = useRouter();
 
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -18,18 +19,29 @@ export default function ResetPasswordPage() {
   const [loading, setLoading] = useState(false);
   const [checking, setChecking] = useState(true);
 
+  // Guard so the one-time code is only exchanged once.
+  const exchanged = useRef(false);
+
   // The emailed link carries a one-time code. Trade it for a session here.
   useEffect(() => {
+    if (exchanged.current) return;
+    exchanged.current = true;
+
     (async () => {
       const code = new URLSearchParams(window.location.search).get("code");
       if (code) {
         const { error } = await supabase.auth.exchangeCodeForSession(code);
         if (error) {
-          setError(`This reset link is invalid or has expired. Request a new one. (${error.message})`);
+          // Temporary: shows the real reason while we debug production. Remove the reason later.
+          setError(`This reset link is invalid or has expired. (${error.message})`);
         }
         // Remove the code from the address bar.
         window.history.replaceState({}, "", window.location.pathname);
       }
+
+      const { data: userData } = await supabase.auth.getUser();
+      if (userData.user?.email) setEmail(userData.user.email);
+
       setChecking(false);
     })();
   }, []);
@@ -99,6 +111,11 @@ export default function ResetPasswordPage() {
               <p className="mt-2 text-sm leading-relaxed text-gray-700">
                 Enter your new password below.
               </p>
+              {email && (
+                <p className="mt-3 text-sm font-semibold text-blue-900">
+                  Resetting password for {email}
+                </p>
+              )}
             </div>
 
             {error && (
