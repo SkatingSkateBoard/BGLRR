@@ -68,7 +68,7 @@ export default function ResidentLoginPage() {
 
   return (
 
-    <main className="fixed left-0 top-0 h-lvh w-screen bg-white overflow-hidden">
+    <main className="fixed left-0 top-0 h-lvh w-screen bg-white overflow-y-auto">
       <div
         className="absolute left-0 top-0 h-lvh w-full"
         style={{ height: bgHeight }}
@@ -185,9 +185,10 @@ export default function ResidentLoginPage() {
               </div>
             </div>
           </form>
+
+          <ApkDownloadCard />
         </div>
       </div>
-      <ApkDownloadCard />
     </main>
   );
 }
