@@ -150,6 +150,9 @@ export default function ResponderLoginPage() {
               </button>
             </div>
 
+            {/* Android app download (Android browsers) or update banner (inside the app) */}
+            <ApkDownloadCard placement="login" role="responder" />
+
             {/* Bottom Support Information Section */}
             <div className="flex flex-col items-center mt-8">
               <p className="text-black font-bold mb-1">Dispatch Support</p>
@@ -172,8 +175,6 @@ export default function ResponderLoginPage() {
               </div>
             </div>
           </form>
-
-          <ApkDownloadCard placement="login" />
         </div>
       </div>
     </main>

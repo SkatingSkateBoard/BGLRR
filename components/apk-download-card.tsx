@@ -14,7 +14,19 @@ type Release = {
   notes: string | null;
 };
 
-export default function ApkDownloadCard({ placement }: { placement: 'login' | 'page' }) {
+const NOTE = {
+  resident: 'Get emergency alerts and share your location when you report an incident.',
+  responder:
+    "Get emergency alarms while on duty. Keep location on, and don't swipe the app away from recent apps.",
+};
+
+export default function ApkDownloadCard({
+  placement,
+  role = 'resident',
+}: {
+  placement: 'login' | 'page';
+  role?: 'resident' | 'responder';
+}) {
   const [release, setRelease] = useState<Release | null>(null);
   const [url, setUrl] = useState('');
   const [native, setNative] = useState(false);
@@ -60,21 +72,17 @@ export default function ApkDownloadCard({ placement }: { placement: 'login' | 'p
       if (installedCode === null || installedCode >= release.version_code) return null;
 
       return (
-        <section className="w-screen md:w-115 px-7 pb-8">
-          <div className="rounded-2xl bg-white p-5 text-center shadow-md">
-            <p className="font-bold text-black">
-              Version {release.version_name} is available
-            </p>
-            {release.notes && <p className="mt-1 text-[13px] text-slate-600">{release.notes}</p>}
-            <a
-              href={url}
-              target="_system"
-              className="mt-4 inline-block w-full rounded-[3vw] md:rounded-xl bg-[rgb(237,41,44)] hover:bg-red-700 py-3 text-[16px] font-bold text-white"
-            >
-              Download update
-            </a>
-          </div>
-        </section>
+        <div className="mt-5 rounded-2xl bg-white p-4 text-center shadow-md">
+          <p className="font-bold text-black">Version {release.version_name} is available</p>
+          {release.notes && <p className="mt-1 text-[13px] text-slate-600">{release.notes}</p>}
+          <a
+            href={url}
+            target="_system"
+            className="mt-3 inline-block w-full rounded-[3vw] md:rounded-xl bg-[rgb(237,41,44)] hover:bg-red-700 py-3 text-[16px] font-bold text-white"
+          >
+            Download update
+          </a>
+        </div>
       );
     }
 
@@ -82,13 +90,14 @@ export default function ApkDownloadCard({ placement }: { placement: 'login' | 'p
     if (!android) return null;
 
     return (
-      <div className="w-screen md:w-115 px-7 pb-8 text-center">
+      <div className="mt-5 text-center">
         <Link
           href="/download"
           className="text-[14px] font-bold text-blue-900 underline hover:text-blue-950"
         >
           Download the Android app
         </Link>
+        <p className="mt-1 text-[12px] text-black">{NOTE[role]}</p>
       </div>
     );
   }

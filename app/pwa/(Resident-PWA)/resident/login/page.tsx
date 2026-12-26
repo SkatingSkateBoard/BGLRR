@@ -163,6 +163,9 @@ export default function ResidentLoginPage() {
               </button>
             </div>
 
+            {/* Android app download (Android browsers) or update banner (inside the app) */}
+            <ApkDownloadCard placement="login" role="resident" />
+
             {/* Bottom Support Information Section */}
             <div className="flex flex-col items-center mt-6">
               <p className="text-black font-bold mb-1">Questions?</p>
@@ -185,8 +188,6 @@ export default function ResidentLoginPage() {
               </div>
             </div>
           </form>
-
-          <ApkDownloadCard placement="login" />
         </div>
       </div>
     </main>
