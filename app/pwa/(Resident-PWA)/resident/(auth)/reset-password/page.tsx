@@ -25,7 +25,7 @@ export default function ResetPasswordPage() {
       if (code) {
         const { error } = await supabase.auth.exchangeCodeForSession(code);
         if (error) {
-          setError("This reset link is invalid or has expired. Request a new one.");
+          setError(`This reset link is invalid or has expired. Request a new one. (${error.message})`);
         }
         // Remove the code from the address bar.
         window.history.replaceState({}, "", window.location.pathname);
