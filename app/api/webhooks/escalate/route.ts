@@ -6,7 +6,7 @@ import { notifyResponders } from '@/app/actions/notify';
 // emergencies that nobody has claimed 60 seconds after the first alert.
 export async function POST(req: Request) {
   const secret = req.headers.get('x-webhook-secret');
-  if (!process.env.WEBHOOK_SECRET || secret !== process.env.WEBHOOK_SECRET) {
+  if (!process.env.ESCALATE_WEBHOOK_SECRET || secret !== process.env.ESCALATE_WEBHOOK_SECRET) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
