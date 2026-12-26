@@ -15,6 +15,7 @@ export type OperatorCallSummary = {
   currentLocation: Point | null; // resident GPS at last update
   pinned: Point | null; // set only when isPinned is true
   claimed: boolean;
+  hasClip: boolean;
   responder: { name: string; branch: string | null } | null;
   caller: {
     name: string;
@@ -60,7 +61,7 @@ export async function getOperatorCallSummary(requestId: number): Promise<Result>
     const { data: req, error: reqError } = await admin
       .from("tbl_emergency_req")
       .select(
-        "id, category, status, created_at, resident_description, resident_id, responder_id, isPinned, initial_latitude, initial_longitude, pinned_latitude, pinned_longitude, current_latitude, current_longitude"
+        "id, category, status, created_at, resident_description, resident_id, responder_id, isPinned, emergency_clip , initial_latitude, initial_longitude, pinned_latitude, pinned_longitude, current_latitude, current_longitude"
       )
       .eq("id", requestId)
       .single();
@@ -153,6 +154,7 @@ export async function getOperatorCallSummary(requestId: number): Promise<Result>
         createdAt: req.created_at,
         residentDescription: req.resident_description,
         isPinned: !!req.isPinned,
+        hasClip: !!req.emergency_clip,
         reporter,
         currentLocation,
         pinned: pinnedPoint,

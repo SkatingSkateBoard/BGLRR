@@ -78,7 +78,8 @@ export function EmergencyDetails({
               <span className="font-bold">{summary.isPinned ? "Available" : "Not pinned"}</span>
             </p>
             <p>
-              Image: <span className="font-bold">Not provided</span>
+              Video clip:{" "}
+              <span className="font-bold">{summary.hasClip ? "Recorded" : "Not recorded"}</span>
             </p>
           </div>
         )}
