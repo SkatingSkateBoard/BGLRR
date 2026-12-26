@@ -263,29 +263,33 @@ export function EmergenciesScreen() {
   const currentRows: EmergencyRow[] = rowsByTab[activeTab];
   const selectedRow = rows.find((r) => r.id === selectedId) ?? null;
 
-  // ---- Live locations (Active rows only, view-only) -------------------------
-    const liveEnabled = selectedRow?.status === "active" || selectedRow?.status === "resolving";
-  // Backups' positions (read-only). The lead's pin comes from useOperatorLocations below.
-  const liveBackups = useBackupLocations(supabase, liveEnabled ? selectedId : null);
+    // ---- Live locations (view only) -------------------------------------------
+  const status = selectedRow?.status;
+  // Pending, active, on-standby, resolving: resident pin and operator's own pin are live.
+  const liveOn =
+    status === "pending" ||
+    status === "active" ||
+    status === "on-standby" ||
+    status === "resolving";
+  // Claimed (resolving): responders and backups are live as well.
+  const claimed = status === "resolving";
+
+  // Backups' positions (read-only, claimed only).
+  const liveBackups = useBackupLocations(supabase, claimed ? selectedId : null);
   const {
     mine: operatorFix,
     resident: liveResident,
     responder: liveResponder,
-  } = useOperatorLocations(
-    supabase,
-    `emergency-${selectedId ?? 0}`,
-    liveEnabled,
-    {
-      announceInCall: false,
-    },
-  );
+  } = useOperatorLocations(supabase, `emergency-${selectedId ?? 0}`, liveOn, {
+    announceInCall: false,
+  });
 
   const incident = summary?.isPinned ? summary.pinned : null;
 
   const residentSource: "live" | "current" | "reported" | "none" =
     summary?.isPinned
       ? "reported"
-      : liveEnabled && liveResident
+      : liveOn && liveResident
         ? "live"
         : summary?.currentLocation
           ? "current"
@@ -500,7 +504,7 @@ export function EmergenciesScreen() {
                 className="h-full w-full min-h-0"
                 incident={incident}
                 resident={residentPin}
-                responder={liveResponder}
+                responder={claimed ? liveResponder : null}
                 backups={liveBackups}
                 operator={operatorFix}
                 focus={focus}

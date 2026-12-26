@@ -20,13 +20,17 @@ type Handler = (payload: any) => void;
  * - enabled: when false, nothing is joined and all positions are cleared.
  * - announceInCall: true on the call page (marks the operator as in call).
  *   false on the Emergencies screen (view only, never marks the operator in call).
+ * - watchOwnGps: when false, the operator's own GPS is not read. Defaults to true.
  * - Always sends 'hello', so residents and responders reply with their latest fix.
  */
 export function useOperatorLocations(
   supabase: SupabaseClient,
   roomKey: string,
   enabled: boolean,
-  { announceInCall = true }: { announceInCall?: boolean } = {}
+  {
+    announceInCall = true,
+    watchOwnGps = true,
+  }: { announceInCall?: boolean; watchOwnGps?: boolean } = {}
 ) {
   const [mine, setMine] = useState<LatLng | null>(null);
   const [resident, setResident] = useState<LatLng | null>(null);
@@ -43,6 +47,7 @@ export function useOperatorLocations(
     // Clear positions from a previous room before the new one reports in.
     setResident(null);
     setResponder(null);
+    if (!watchOwnGps) setMine(null);
 
     const topic = `tracking:${roomKey}`;
     const instanceId = `operator-${Math.random().toString(36).slice(2, 8)}`;
@@ -78,8 +83,9 @@ export function useOperatorLocations(
     entry.readyListeners.add(onReady);
     if (entry.ready) announce();
 
+    // The operator's own GPS only runs when watchOwnGps is true.
     const watchId =
-      'geolocation' in navigator
+      watchOwnGps && 'geolocation' in navigator
         ? navigator.geolocation.watchPosition(
             (position) => {
               setMine({ lat: position.coords.latitude, lng: position.coords.longitude });
@@ -104,7 +110,7 @@ export function useOperatorLocations(
       }
       releaseChannel(supabase, entry, instanceId);
     };
-  }, [supabase, roomKey, enabled, announceInCall]);
+  }, [supabase, roomKey, enabled, announceInCall, watchOwnGps]);
 
   return { mine, resident, responder };
 }
