@@ -17,11 +17,7 @@ import {
 } from 'recharts';
 import { CircleX, RefreshCw, TriangleAlert } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
-import {
-  CATEGORY_META,
-  SERIES_KEYS,
-  type AnalyticsResponse,
-} from './analytics-sub/types';
+import { CATEGORY_META, SERIES_KEYS, type AnalyticsResponse } from './analytics-sub/types';
 import {
   buildRange,
   formatDuration,
@@ -67,6 +63,17 @@ function KpiCard({ title, value, sub }: { title: string; value: string; sub?: st
   );
 }
 
+function EmptyState({ text, height = 280 }: { text: string; height?: number }) {
+  return (
+    <div
+      className="flex items-center justify-center px-4 text-center text-[13px] text-gray-400"
+      style={{ height }}
+    >
+      {text}
+    </div>
+  );
+}
+
 function TimelineTooltip({ active, payload, label }: any) {
   if (!active || !payload?.length) return null;
   const totalEntry = payload.find((p: any) => p.dataKey === 'total');
@@ -90,8 +97,8 @@ function TimelineTooltip({ active, payload, label }: any) {
   );
 }
 
-/* ---------- main ---------- */
- function renderInline(text: string) {
+// Renders **bold** inside a line of text.
+function renderInline(text: string) {
   return text.split(/\*\*(.+?)\*\*/g).map((part, i) =>
     i % 2 === 1 ? (
       <strong key={i} className="font-semibold text-gray-900">
@@ -135,6 +142,9 @@ function InsightsBody({ text }: { text: string }) {
     </div>
   );
 }
+
+/* ---------- main ---------- */
+
 export default function AnalyticsDashboard() {
   const [supabase] = useState(() => createClient());
 
@@ -151,18 +161,20 @@ export default function AnalyticsDashboard() {
     [mode, year, month, day],
   );
 
-  // Cache of RPC results, keyed by `${p_start}_${p_end}_${p_granularity}`.
+  // Cache of RPC results, keyed by range.key.
   const cacheRef = useRef<Map<string, AnalyticsResponse>>(new Map());
+  // The range the user is looking at right now. Late responses for other ranges are ignored.
   const activeKeyRef = useRef<string>('');
 
+  // The figures on screen, and the range key they were loaded for.
   const [data, setData] = useState<AnalyticsResponse | null>(null);
+  const [dataKey, setDataKey] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [insights, setInsights] = useState<string | null>(null);
   const [insightsLoading, setInsightsLoading] = useState(false);
   const [insightsError, setInsightsError] = useState<string | null>(null);
-    const insightsKeyRef = useRef<string>('');
 
   const load = useCallback(
     async (r: RangeParams) => {
@@ -172,6 +184,7 @@ export default function AnalyticsDashboard() {
       const cached = cacheRef.current.get(r.key);
       if (cached) {
         setData(cached);
+        setDataKey(r.key);
         setLoading(false);
         return;
       }
@@ -183,27 +196,29 @@ export default function AnalyticsDashboard() {
         p_granularity: r.p_granularity,
       });
 
-      // Ignore responses for a range the user has already moved away from.
-      if (activeKeyRef.current !== r.key) {
-        if (!rpcErr && rpcData) cacheRef.current.set(r.key, rpcData as AnalyticsResponse);
-        return;
-      }
-
       if (rpcErr) {
-        setError(rpcErr.message);
-        setLoading(false);
+        if (activeKeyRef.current === r.key) {
+          setError(rpcErr.message);
+          setLoading(false);
+        }
         return;
       }
 
       const result = rpcData as AnalyticsResponse;
       cacheRef.current.set(r.key, result);
+
+      // The user has moved to another range; keep the result in the cache only.
+      if (activeKeyRef.current !== r.key) return;
+
       setData(result);
+      setDataKey(r.key);
       setLoading(false);
     },
     [supabase],
   );
 
   useEffect(() => {
+    // A summary belongs to one range, so clear it when the range changes.
     setInsights(null);
     setInsightsError(null);
     load(range);
@@ -214,38 +229,17 @@ export default function AnalyticsDashboard() {
     load(range);
   };
 
-  // Only runs when the user clicks the button.
-    const generateInsights = async () => {
-    if (!data) return;
-    const requestKey = range.key;
-    insightsKeyRef.current = requestKey;
-    setInsightsLoading(true);
-    setInsightsError(null);
-    try {
-      const res = await fetch('/api/analytics/insights', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          range: { start: range.p_start, end: range.p_end, granularity: range.p_granularity },
-          analytics: data,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error ?? 'Failed to generate insights');
-      if (insightsKeyRef.current !== requestKey || activeKeyRef.current !== requestKey) return;
-      setInsights(json.insights as string);
-    } catch (e) {
-      if (activeKeyRef.current !== requestKey) return;
-      setInsightsError(e instanceof Error ? e.message : 'Failed to generate insights');
-    } finally {
-      setInsightsLoading(false);
-    }
-  };
-
   /* derived values */
+
+  // True while the figures on screen belong to a different range than the one selected.
+  const stale = data !== null && dataKey !== range.key;
+
   const kpis = data?.kpis;
   // The analytics function counts resolved reports only.
   const resolvedCount = kpis?.resolved_count ?? 0;
+  const hasResolved = resolvedCount > 0;
+
+  const canSummarize = !!data && !stale && hasResolved && !insightsLoading;
 
   const pieData = (data?.by_category ?? []).map((c) => ({
     key: c.category,
@@ -254,7 +248,7 @@ export default function AnalyticsDashboard() {
     color: CATEGORY_META[c.category]?.color ?? '#94a3b8',
   }));
 
-    const peak =
+  const peak =
     data?.timeline.reduce<{ label: string; total: number } | null>(
       (best, t) => (t.total > (best?.total ?? 0) ? { label: t.label, total: t.total } : best),
       null,
@@ -270,7 +264,44 @@ export default function AnalyticsDashboard() {
             dateStyle: 'long',
           });
 
-    const years = Array.from({ length: 5 }, (_, i) => currentYear - 4 + i);
+  const years = Array.from({ length: 5 }, (_, i) => currentYear - 4 + i);
+
+  // Summary: runs only when the user clicks.
+  const generateInsights = async () => {
+    if (!data || !canSummarize) return;
+    const requestKey = range.key;
+    setInsightsLoading(true);
+    setInsightsError(null);
+    try {
+      const res = await fetch('/api/analytics/insights', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          range: { start: range.p_start, end: range.p_end, granularity: range.p_granularity },
+          analytics: data,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error ?? 'Failed to generate summary');
+      if (activeKeyRef.current !== requestKey) return;
+      setInsights(json.insights as string);
+    } catch (e) {
+      if (activeKeyRef.current !== requestKey) return;
+      setInsightsError(e instanceof Error ? e.message : 'Failed to generate summary');
+    } finally {
+      setInsightsLoading(false);
+    }
+  };
+
+  const summaryHint = !data
+    ? 'Loading this period…'
+    : stale
+      ? 'Waiting for this period’s figures…'
+      : !hasResolved
+        ? 'There are no resolved reports in this period, so there is nothing to summarize.'
+        : 'Click the button to generate a summary for this period.';
+
+  const dim = stale ? 'opacity-60 transition-opacity' : 'transition-opacity';
 
   return (
     <div className="space-y-4 p-6">
@@ -278,7 +309,10 @@ export default function AnalyticsDashboard() {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-xl font-bold text-gray-900">Overview</h1>
-          <p className="text-[13px] text-gray-500">Resolved reports · {periodLabel}</p>
+          <p className="text-[13px] text-gray-500">
+            Resolved reports · {periodLabel}
+            {stale && <span className="text-gray-400"> · Updating…</span>}
+          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -345,18 +379,18 @@ export default function AnalyticsDashboard() {
       )}
 
       {/* KPI cards */}
-      {loading && !data ? (
-         <div className={`space-y-4 transition-opacity ${loading && data ? 'opacity-50' : ''}`}>
+      {!data ? (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
           {[0, 1, 2, 3].map((i) => (
             <div key={i} className={`${SKELETON} h-28`} />
           ))}
         </div>
-      ) : kpis ? (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
+      ) : (
+        <div className={`grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4 ${dim}`}>
           <KpiCard
             title="Resolved reports"
             value={resolvedCount.toLocaleString()}
-            sub={periodLabel}
+            sub={hasResolved ? periodLabel : `No resolved reports · ${periodLabel}`}
           />
           <KpiCard
             title="Peak period"
@@ -365,21 +399,21 @@ export default function AnalyticsDashboard() {
           />
           <KpiCard
             title="Avg dispatch time"
-            value={formatDuration(kpis.avg_dispatch_seconds)}
+            value={hasResolved ? formatDuration(kpis?.avg_dispatch_seconds ?? null) : '—'}
             sub="From report to dispatch"
           />
           <KpiCard
             title="Avg resolution time"
-            value={formatDuration(kpis.avg_resolution_seconds)}
+            value={hasResolved ? formatDuration(kpis?.avg_resolution_seconds ?? null) : '—'}
             sub="From report to resolution"
           />
         </div>
-      ) : null}
+      )}
 
       {/* Charts */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
-        <div className={`${CARD} xl:col-span-2`}>
-                   <div className="mb-4 flex items-center justify-between">
+        <div className={`${CARD} xl:col-span-2 ${dim}`}>
+          <div className="mb-4 flex items-center justify-between">
             <h3 className="text-[14px] font-semibold text-gray-800">Incident Timeline</h3>
             {peak && (
               <span className="text-xs text-gray-400">
@@ -387,9 +421,11 @@ export default function AnalyticsDashboard() {
               </span>
             )}
           </div>
-          {loading && !data ? (
+          {!data ? (
             <div className={`${SKELETON} h-[280px]`} />
-          ) : data && data.timeline.length > 0 ? (
+          ) : !hasResolved ? (
+            <EmptyState text="No resolved reports in this period" />
+          ) : (
             <ResponsiveContainer width="100%" height={280}>
               <LineChart data={data.timeline} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
@@ -399,11 +435,9 @@ export default function AnalyticsDashboard() {
                 <Legend
                   iconType="plainline"
                   wrapperStyle={{ fontSize: 12, color: '#6b7280' }}
-                  formatter={(v: string) =>
-                    CATEGORY_META[v]?.label ?? (v === 'total' ? 'Total' : v)
-                  }
+                  formatter={(v: string) => CATEGORY_META[v]?.label ?? (v === 'total' ? 'Total' : v)}
                 />
-                  {SERIES_KEYS.map((k) => (
+                {SERIES_KEYS.map((k) => (
                   <Line
                     key={k}
                     type="monotone"
@@ -439,18 +473,14 @@ export default function AnalyticsDashboard() {
                 />
               </LineChart>
             </ResponsiveContainer>
-          ) : (
-            <div className="flex h-[280px] items-center justify-center text-[13px] text-gray-400">
-              No reports in this range
-            </div>
           )}
         </div>
 
-        <div className={CARD}>
+        <div className={`${CARD} ${dim}`}>
           <h3 className={CARD_TITLE}>Category Distribution</h3>
-          {loading && !data ? (
+          {!data ? (
             <div className={`${SKELETON} h-[280px]`} />
-          ) : pieData.length > 0 ? (
+          ) : pieData.length > 0 && hasResolved ? (
             <>
               <div className="relative h-[200px]">
                 <ResponsiveContainer width="100%" height={200}>
@@ -490,20 +520,20 @@ export default function AnalyticsDashboard() {
               </ul>
             </>
           ) : (
-            <div className="flex h-[280px] items-center justify-center text-[13px] text-gray-400">
-              No category data
-            </div>
+            <EmptyState text="No category data in this period" />
           )}
         </div>
       </div>
 
       {/* Map + top streets */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
-        <div className={`${CARD} xl:col-span-2`}>
-                    <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <div className={`${CARD} xl:col-span-2 ${dim}`}>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-[14px] font-semibold text-gray-800">
               Hotspot Map
-              {data && <span className="ml-2 font-normal text-gray-400">{data.hotspots.length} pins</span>}
+              {data && (
+                <span className="ml-2 font-normal text-gray-400">{data.hotspots.length} pins</span>
+              )}
             </h3>
             <div className="flex flex-wrap gap-3">
               {SERIES_KEYS.map((k) => (
@@ -514,16 +544,21 @@ export default function AnalyticsDashboard() {
               ))}
             </div>
           </div>
-          <div className="h-[380px] overflow-hidden rounded-lg border border-gray-200">
+          <div className="relative h-[380px] overflow-hidden rounded-lg border border-gray-200">
             {data ? <HotspotMap hotspots={data.hotspots} /> : <div className={`${SKELETON} h-full`} />}
+            {data && data.hotspots.length === 0 && (
+              <div className="absolute inset-0 flex items-center justify-center bg-white/70 px-4 text-center text-[13px] text-gray-500">
+                No resolved reports with a location in this period
+              </div>
+            )}
           </div>
         </div>
 
-        <div className={CARD}>
+        <div className={`${CARD} ${dim}`}>
           <h3 className={CARD_TITLE}>Top Hotspot Streets</h3>
-          {loading && !data ? (
+          {!data ? (
             <div className={`${SKELETON} h-[300px]`} />
-          ) : data && data.top_streets.length > 0 ? (
+          ) : data.top_streets.length > 0 ? (
             <ul className="divide-y divide-gray-100">
               {data.top_streets.map((s, i) => (
                 <li key={`${s.street}-${i}`} className="flex items-center gap-3 py-3">
@@ -543,42 +578,46 @@ export default function AnalyticsDashboard() {
               ))}
             </ul>
           ) : (
-            <p className="py-10 text-center text-[13px] text-gray-400">No hotspot streets in this range</p>
+            <EmptyState text="No hotspot streets in this period" height={300} />
           )}
         </div>
       </div>
 
-      {/* AI summary (only runs on click) */}
+      {/* AI summary */}
       <div className={CARD}>
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="text-[14px] font-semibold text-gray-800">AI Summary</h3>
-            <p className="text-xs text-gray-400">Generated from the figures above for the selected period</p>
+            <p className="text-xs text-gray-400">Generated from the resolved-report figures for {periodLabel}</p>
           </div>
           <button
             onClick={generateInsights}
-            disabled={!data || data.kpis.total_reports === 0 || insightsLoading}
-            className="h-9 rounded-lg border border-gray-300 bg-white px-4 text-[13px] font-medium text-gray-800 hover:bg-gray-50 disabled:opacity-50"
+            disabled={!canSummarize}
+            className="h-9 rounded-lg border border-gray-300 bg-white px-4 text-[13px] font-medium text-gray-800 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {insightsLoading ? 'Generating…' : insights ? 'Regenerate' : 'Generate summary'}
           </button>
         </div>
 
         {insightsError && (
-          <div className="flex items-center gap-2 text-[13px] text-red-600">
+          <div className="mb-3 flex items-center gap-2 text-[13px] text-red-600">
             <CircleX className="h-4 w-4" /> {insightsError}
           </div>
         )}
 
-        {insights ? (
-         <InsightsBody text={insights} />
+        {insightsLoading ? (
+          <div className="space-y-2">
+            <div className={`${SKELETON} h-4 w-1/3`} />
+            <div className={`${SKELETON} h-4 w-full`} />
+            <div className={`${SKELETON} h-4 w-5/6`} />
+          </div>
+        ) : insights ? (
+          <InsightsBody text={insights} />
         ) : (
-          !insightsLoading && (
-            <p className="flex items-center gap-2 text-[13px] text-gray-400">
-              <TriangleAlert className="h-4 w-4" />
-              Click the button to generate a summary for this period.
-            </p>
-          )
+          <p className="flex items-center gap-2 text-[13px] text-gray-400">
+            <TriangleAlert className="h-4 w-4" />
+            {summaryHint}
+          </p>
         )}
       </div>
     </div>
