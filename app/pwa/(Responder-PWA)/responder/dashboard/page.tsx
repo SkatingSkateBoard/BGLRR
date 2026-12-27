@@ -21,7 +21,7 @@ import {
   type EmergencyRow,
   type MyIncident,
 } from '@/app/actions/responder';
-import { soundForChannel } from '@/lib/push/channels';
+import { channelForCategory, soundForChannel } from '@/lib/push/channels';
 import NotesPanel from '@/components/call/notes-panel';
 import ResponderLocationShare from '@/components/responder-comps/responder-location';
 import TeamLocationShare, { type TeamSnapshot } from '@/components/responder-comps/team-location-share';
@@ -37,12 +37,16 @@ type Dashboard = { standby: EmergencyRow[]; assistable: EmergencyRow[]; mine: My
 type Tab = 'standby' | 'claimed';
 
 const VIBRATION_PATTERN = [250, 100, 250, 100, 250, 400, 700, 150, 700];
-// Universal alarm (same file as the Android alarm_universal channel).
-const ALARM_SOUND = `/sounds/${soundForChannel('alarm_universal') ?? 'fire_alarm'}.mp3`;
 const callKey = (id: number) => `responder-call-${id}`;
 
 // How often to reload the lists while the app is open, as a safety net if live updates are missed.
 const REFRESH_INTERVAL_MS = 30_000;
+
+// The alarm for an incident's category: the same sound as its Android channel. Falls back to fire.
+function alarmSoundFor(category?: string | null) {
+  const channelId = channelForCategory(category);
+  return `/sounds/${soundForChannel(channelId) ?? 'fire_alarm'}.mp3`;
+}
 
 function timeAgo(iso: string) {
   const mins = Math.floor(Math.max(0, Date.now() - new Date(iso).getTime()) / 60000);
@@ -76,13 +80,27 @@ export default function ResponderDashboardPage() {
   const mineRole = mine?.role ?? null;
 
   const load = useCallback(async () => {
-    const res = await getResponderDashboard();
-    if (res.success) {
-      setData({ standby: res.standby, assistable: res.assistable, mine: res.mine });
-    } else {
-      setBanner({ type: 'error', text: res.error });
+    try {
+      const res = await getResponderDashboard();
+      if (res.success) {
+        sessionStorage.removeItem('dashboard-reloaded');
+        setData({ standby: res.standby, assistable: res.assistable, mine: res.mine });
+      } else {
+        setBanner({ type: 'error', text: res.error });
+      }
+    } catch (err) {
+      console.warn('[responder-dashboard] load failed', err);
+      // Reload only when the open app is stale after a deploy (its server calls no longer exist).
+      // A slow or failed connection just retries on the next change or the next 30-second refresh.
+      const stale = err instanceof Error && /server action/i.test(err.message);
+      if (stale && !sessionStorage.getItem('dashboard-reloaded')) {
+        sessionStorage.setItem('dashboard-reloaded', '1');
+        window.location.reload();
+        return;
+      }
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   }, []);
 
   const scheduleLoad = useCallback(() => {
@@ -94,9 +112,9 @@ export default function ResponderDashboardPage() {
     mineIdRef.current = mineId;
   }, [mineId]);
 
-  // Preload the alarm and load the dashboard.
+  // Prepare the alarm player and load the dashboard. The sound is set per incident.
   useEffect(() => {
-    const el = new Audio(ALARM_SOUND);
+    const el = new Audio();
     el.preload = 'auto';
     audioRef.current = el;
     load();
@@ -181,6 +199,7 @@ export default function ResponderDashboardPage() {
             if (becameStandby || repeated) {
               const el = audioRef.current;
               if (el && localStorage.getItem(SOUND_KEY) !== 'off') {
+                el.src = alarmSoundFor(row.category);
                 el.currentTime = 0;
                 el.play().catch(() => {});
               }

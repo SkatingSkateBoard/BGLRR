@@ -3,10 +3,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { AlarmChannels } from '@/lib/native-alarm-channels';
-import { CHANNELS, ANNOUNCEMENT_CHANNEL } from '@/lib/push/channels';
+import { CHANNELS, ANNOUNCEMENT_CHANNEL, channelForCategory } from '@/lib/push/channels';
 
-// The six alarms. Each one plays its own sound file from public/sounds.
-const ALARMS = CHANNELS.filter((c) => c.id !== ANNOUNCEMENT_CHANNEL && c.sound);
+// The fallback channel for unknown categories. It is not shown here: responders pick from the
+// specific alarms only.
+const FALLBACK_CHANNEL_ID = channelForCategory(null);
+
+// The category alarms. Each one plays its own sound file from public/sounds.
+const ALARMS = CHANNELS.filter(
+  (c) => c.id !== ANNOUNCEMENT_CHANNEL && c.id !== FALLBACK_CHANNEL_ID && c.sound
+);
 
 export default function AlarmSettings() {
   const native = Capacitor.isNativePlatform();
