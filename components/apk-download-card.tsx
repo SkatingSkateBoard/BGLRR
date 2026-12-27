@@ -15,9 +15,8 @@ type Release = {
 };
 
 const NOTE = {
-  resident: 'Get emergency alerts and share your location when you report an incident.',
-  responder:
-    "Get emergency alarms while on duty. Keep location on, and don't swipe the app away from recent apps.",
+  resident: 'Get alerts and share your location during an incident.',
+  responder: "Get alarms on duty. Keep location on and don't swipe the app away.",
 };
 
 export default function ApkDownloadCard({
@@ -30,14 +29,15 @@ export default function ApkDownloadCard({
   const [release, setRelease] = useState<Release | null>(null);
   const [url, setUrl] = useState('');
   const [native, setNative] = useState(false);
-  const [android, setAndroid] = useState(false);
+  const [showLink, setShowLink] = useState(false);
   const [installedCode, setInstalledCode] = useState<number | null>(null);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
     const isNative = Capacitor.isNativePlatform();
     setNative(isNative);
-    setAndroid(/Android/i.test(navigator.userAgent));
+    // Hidden on iPhones and iPads only. Android phones and computers see the link.
+    setShowLink(!/iPhone|iPad|iPod/i.test(navigator.userAgent));
 
     const supabase = createClient();
     (async () => {
@@ -67,18 +67,19 @@ export default function ApkDownloadCard({
   if (!ready || !release || !url) return null;
 
   if (placement === 'login') {
-    // Inside the installed app: a banner only when a newer build exists.
+    // Inside the installed app: a small banner only when a newer build exists.
     if (native) {
       if (installedCode === null || installedCode >= release.version_code) return null;
 
       return (
-        <div className="mt-5 rounded-2xl bg-white p-4 text-center shadow-md">
-          <p className="font-bold text-black">Version {release.version_name} is available</p>
-          {release.notes && <p className="mt-1 text-[13px] text-slate-600">{release.notes}</p>}
+        <div className="mt-3 rounded-xl bg-white p-3 text-center shadow-md">
+          <p className="text-[13px] font-bold text-black">
+            Version {release.version_name} is available
+          </p>
           <a
             href={url}
             target="_system"
-            className="mt-3 inline-block w-full rounded-[3vw] md:rounded-xl bg-[rgb(237,41,44)] hover:bg-red-700 py-3 text-[16px] font-bold text-white"
+            className="mt-2 inline-block w-full rounded-xl bg-[rgb(237,41,44)] py-2 text-[14px] font-bold text-white"
           >
             Download update
           </a>
@@ -86,18 +87,18 @@ export default function ApkDownloadCard({
       );
     }
 
-    // Browser: a small link, for Android phones only.
-    if (!android) return null;
+    // Browser: a small link. Hidden on iPhones and iPads.
+    if (!showLink) return null;
 
     return (
-      <div className="mt-5 text-center">
+      <div className="mt-3 text-center">
         <Link
           href="/download"
-          className="text-[14px] font-bold text-blue-900 underline hover:text-blue-950"
+          className="text-[13px] font-bold text-blue-900 underline hover:text-blue-950"
         >
           Download the Android app
         </Link>
-        <p className="mt-1 text-[12px] text-black">{NOTE[role]}</p>
+        <p className="text-[11px] text-black">{NOTE[role]}</p>
       </div>
     );
   }

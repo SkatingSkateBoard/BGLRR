@@ -68,7 +68,7 @@ export default function ResponderLoginPage() {
 
       <div className="relative inset-0 flex items-center justify-center">
         <div className="flex flex-col h-full place-items-center">
-          <div className="flex items-end gap-2 mb-auto mt-20">
+          <div className="flex items-end gap-2 mb-auto mt-8">
             <img
               src="/icon_bgl.png"
               className="flex flex-col items-center bg-white h-22 w-22 rounded-full object-cover"
@@ -87,7 +87,7 @@ export default function ResponderLoginPage() {
 
           <form
             onSubmit={handleLogin}
-            className="bg-white/0 flex flex-col p-7 w-screen md:w-115 text-white mt-10 mb-6"
+            className="bg-white/0 flex flex-col p-7 w-screen md:w-115 text-white mt-4 mb-2"
           >
             {error && (
               <p className="text-red-500 font-bold text-[14px] mb-4 bg-white/90 p-2 rounded-xl text-center shadow-sm">
@@ -154,7 +154,7 @@ export default function ResponderLoginPage() {
             <ApkDownloadCard placement="login" role="responder" />
 
             {/* Bottom Support Information Section */}
-            <div className="flex flex-col items-center mt-8">
+            <div className="flex flex-col items-center mt-3">
               <p className="text-black font-bold mb-1">Dispatch Support</p>
               <div className="flex flex-row gap-1 justify-center px-2">
                 <svg
