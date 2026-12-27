@@ -10,33 +10,20 @@ import BarangayOutline from "@/components/map/barangay-outline";
 export type LatLng = { lat: number; lng: number };
 export type FlyTarget = LatLng & { key: number };
 
+// Minimal red dot pin.
 const pinIcon = divIcon({
   className: "",
-  html: `
-    <style>
-      @keyframes emgPulse {
-        from { transform: scale(0.3); opacity: 0.8; }
-        to   { transform: scale(1.6); opacity: 0; }
-      }
-    </style>
-    <div style="position:relative;width:56px;height:64px">
-      <span style="position:absolute;left:8px;top:45px;width:40px;height:16px;border-radius:9999px;background:rgba(220,38,38,.45);animation:emgPulse 1.8s ease-out infinite"></span>
-      <svg width="40" height="52" viewBox="0 0 40 52" style="position:absolute;left:8px;top:2px;filter:drop-shadow(0 4px 5px rgba(0,0,0,.35))">
-        <defs>
-          <linearGradient id="emgPinGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stop-color="#f26a6a"/>
-            <stop offset="1" stop-color="#b52626"/>
-          </linearGradient>
-        </defs>
-        <path d="M20 1C9.5 1 1 9.5 1 20c0 13.5 19 31 19 31s19-17.5 19-31C39 9.5 30.5 1 20 1z" fill="url(#emgPinGrad)" stroke="#fff" stroke-width="2.5"/>
-        <path d="M20 11v18M11 20h18" stroke="#fff" stroke-width="5" stroke-linecap="round"/>
-      </svg>
-    </div>`,
-  iconSize: [56, 64],
-  iconAnchor: [28, 53],
+  html: `<div style="width:22px;height:22px;border-radius:9999px;background:#dc2626;border:3px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.35)"></div>`,
+  iconSize: [22, 22],
+  iconAnchor: [11, 11],
 });
 
-/** Flies the map to a new target when the user picks a search result or taps "Ibalik sa GPS ko". */
+// True when a point may be used as the pin. Always true while the boundary check is off.
+function allowed(p: LatLng) {
+  return !ENFORCE_BARANGAY_BOUNDARY || isInsideBarangay(p.lat, p.lng);
+}
+
+/** Flies the map to a new target when the user picks a search result or taps "Kunin lokasyon ko". */
 function Recenter({ target }: { target: FlyTarget | null }) {
   const map = useMap();
 
@@ -48,10 +35,20 @@ function Recenter({ target }: { target: FlyTarget | null }) {
   return null;
 }
 
-/** Tapping anywhere on the map moves the pin there. */
-function TapToPin({ onPick }: { onPick: (p: LatLng) => void }) {
+/** Tapping the map moves the pin there, unless the spot is outside the barangay. */
+function TapToPin({
+  onPick,
+  onOutside,
+}: {
+  onPick: (p: LatLng) => void;
+  onOutside: () => void;
+}) {
   useMapEvents({
-    click: (e) => onPick({ lat: e.latlng.lat, lng: e.latlng.lng }),
+    click: (e) => {
+      const p = { lat: e.latlng.lat, lng: e.latlng.lng };
+      if (allowed(p)) onPick(p);
+      else onOutside();
+    },
   });
   return null;
 }
@@ -61,12 +58,16 @@ export default function ReportMap({
   fallbackCenter,
   target,
   onPinChange,
+  onOutside,
+  notice = null,
   className = "h-64 rounded-2xl",
 }: {
   pin: LatLng | null;
   fallbackCenter: LatLng;
   target: FlyTarget | null;
   onPinChange: (p: LatLng) => void;
+  onOutside: () => void;
+  notice?: string | null;
   className?: string;
 }) {
   const center: [number, number] = pin
@@ -97,25 +98,31 @@ export default function ReportMap({
               dragend: (e) => {
                 const marker = e.target as LeafletMarker;
                 const ll = marker.getLatLng();
-                onPinChange({ lat: ll.lat, lng: ll.lng });
+                const next = { lat: ll.lat, lng: ll.lng };
+                if (allowed(next)) {
+                  onPinChange(next);
+                } else {
+                  // Snap back to the last allowed spot.
+                  marker.setLatLng([pin.lat, pin.lng]);
+                  onOutside();
+                }
               },
             }}
           />
         )}
 
         <ZoomControl position="bottomright" />
-        <TapToPin onPick={onPinChange} />
+        <TapToPin onPick={onPinChange} onOutside={onOutside} />
         <Recenter target={target} />
       </MapContainer>
 
-      {/* Shows inside/outside once the check is on. Border residents within the buffer count as inside. */}
-      {ENFORCE_BARANGAY_BOUNDARY && pin && (
+      {/* Short notice that disappears by itself */}
+      {notice && (
         <div
-          className={`pointer-events-none absolute left-3 top-3 z-[500] rounded-full px-3 py-1 text-xs font-semibold text-white shadow ${
-            isInsideBarangay(pin.lat, pin.lng) ? "bg-emerald-600" : "bg-red-600"
-          }`}
+          role="status"
+          className="pointer-events-none absolute left-1/2 top-20 z-[700] w-[85%] -translate-x-1/2 rounded-xl bg-zinc-900/90 px-3 py-2 text-center text-xs font-medium text-white shadow"
         >
-          {isInsideBarangay(pin.lat, pin.lng) ? "Inside Greater Lagro" : "Outside Greater Lagro"}
+          {notice}
         </div>
       )}
     </div>

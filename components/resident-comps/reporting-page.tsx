@@ -10,6 +10,7 @@ import type { LatLng, FlyTarget } from "./report-map";
 import { searchPlaces, type GeoResult } from "@/lib/geocode";
 import { ClipRecorder } from "./clip-recorder";
 import { getDeviceToken } from "@/lib/native-push-token";
+import { ENFORCE_BARANGAY_BOUNDARY, isInsideBarangay } from "@/lib/barangay";
 
 const ReportMap = dynamic(() => import("./report-map"), {
   ssr: false,
@@ -230,6 +231,15 @@ export default function ReportingDashboard() {
   const [mapTarget, setMapTarget] = useState<FlyTarget | null>(null);
   const [locating, setLocating] = useState(false);
   const [locateError, setLocateError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const OUTSIDE_NOTICE = "Nasa labas ng Barangay Greater Lagro ang lokasyong ito.";
+
+  // The notice disappears after 3 seconds.
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 3000);
+    return () => clearTimeout(t);
+  }, [notice]);
 
   // Place search
   const [searchQuery, setSearchQuery] = useState("");
@@ -260,6 +270,10 @@ export default function ReportingDashboard() {
       const pos = await getPosition({ enableHighAccuracy: true, timeout: 10000, maximumAge: 0 });
       const next = { lat: pos.coords.latitude, lng: pos.coords.longitude };
       setReporterGps(next);
+      if (asPin && ENFORCE_BARANGAY_BOUNDARY && !isInsideBarangay(next.lat, next.lng)) {
+        setNotice(OUTSIDE_NOTICE);
+        return next;
+      }
       if (asPin) {
         setPin(next);
         setMapTarget({ ...next, key: Date.now() });
@@ -293,6 +307,10 @@ export default function ReportingDashboard() {
 
   const pickResult = (r: GeoResult) => {
     const next = { lat: r.lat, lng: r.lng };
+    if (ENFORCE_BARANGAY_BOUNDARY && !isInsideBarangay(next.lat, next.lng)) {
+      setNotice(OUTSIDE_NOTICE);
+      return;
+    }
     setPin(next);
     setMapTarget({ ...next, key: Date.now() });
     setSearchResults([]);
@@ -665,6 +683,8 @@ export default function ReportingDashboard() {
                 fallbackCenter={DEFAULT_CENTER}
                 target={mapTarget}
                 onPinChange={setPin}
+                onOutside={() => setNotice(OUTSIDE_NOTICE)}
+                notice={notice}
               />
 
               {/* Floating back button + search */}
