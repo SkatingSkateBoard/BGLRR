@@ -15,8 +15,9 @@ type Release = {
 };
 
 const NOTE = {
-  resident: 'Get alerts and share your location during an incident.',
-  responder: "Get alarms on duty. Keep location on and don't swipe the app away.",
+  resident: 'Get announcements, and better location tracking when you report an incident. Do not swipe the app away during an emergency.',
+  responder:
+    'Get emergency alerts on duty. Better location tracking. Do not swipe the app away during an emergency.',
 };
 
 export default function ApkDownloadCard({
