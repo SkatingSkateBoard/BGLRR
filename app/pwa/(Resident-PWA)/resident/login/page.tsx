@@ -69,10 +69,7 @@ export default function ResidentLoginPage() {
   return (
 
     <main className="fixed left-0 top-0 h-dvh w-screen bg-white overflow-y-auto">
-      <div
-        className="absolute left-0 top-0 h-lvh w-full"
-        style={{ height: bgHeight }}
-      >
+      <div className="absolute inset-0">
         <div className="absolute inset-0 bg-gradient-to-b from-[rgba(35,35,184,0.90)] to-white" />
         <div className="absolute inset-0 bg-transparent bg-[radial-gradient(rgba(255,255,255,0.15)_2px,transparent_1px)] [background-size:24px_24px]" />
       </div>
