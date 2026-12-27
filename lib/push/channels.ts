@@ -6,7 +6,7 @@
 
 export type AlarmChannel = { id: string; name: string; description: string; sound?: string };
 
-const CHANNEL_VERSION = 'v2';
+const CHANNEL_VERSION = 'v3';
 const id = (name: string) => `alarm_${name}_${CHANNEL_VERSION}`;
 
 export const ANNOUNCEMENT_CHANNEL = `announcements_${CHANNEL_VERSION}`;
