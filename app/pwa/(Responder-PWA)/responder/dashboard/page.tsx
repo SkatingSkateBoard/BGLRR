@@ -41,6 +41,9 @@ const VIBRATION_PATTERN = [250, 100, 250, 100, 250, 400, 700, 150, 700];
 const ALARM_SOUND = `/sounds/${soundForChannel('alarm_universal') ?? 'fire_alarm'}.mp3`;
 const callKey = (id: number) => `responder-call-${id}`;
 
+// How often to reload the lists while the app is open, as a safety net if live updates are missed.
+const REFRESH_INTERVAL_MS = 30_000;
+
 function timeAgo(iso: string) {
   const mins = Math.floor(Math.max(0, Date.now() - new Date(iso).getTime()) / 60000);
   if (mins < 1) return 'just now';
@@ -154,7 +157,11 @@ export default function ResponderDashboardPage() {
   }, [mineId, mineRole, loading, router]);
 
   // Realtime: new standby emergencies, the resident pin, and who is on which incident.
+  // Also reloads when the app returns to the foreground and every 30 seconds, because phones
+  // pause the live connection while the screen is off or the app is idle.
   useEffect(() => {
+    const refresh = () => scheduleLoad();
+
     const channel = supabase
       .channel('responder-dashboard')
       .on(
@@ -164,23 +171,31 @@ export default function ResponderDashboardPage() {
           const row = payload.new ?? {};
           const currentMineId = mineIdRef.current;
 
-          if (row.status === 'on-standby' && payload.old?.status !== 'on-standby') {
-            const el = audioRef.current;
-            if (el && localStorage.getItem(SOUND_KEY) !== 'off') {
-              el.currentTime = 0;
-              el.play().catch(() => {});
-            }
-            if (Notification.permission === 'granted' && document.visibilityState === 'hidden') {
-              navigator.serviceWorker.getRegistration('/sw.js').then((reg) => {
-                reg?.showNotification('🚨 Emergency Dispatch Alert', {
-                  body: row.resident_description || 'New emergency. Tap to claim.',
-                  tag: `emergency-${row.id}`,
-                  requireInteraction: true,
-                  renotify: true,
-                  vibrate: VIBRATION_PATTERN,
-                  data: { url: '/pwa/responder/dashboard' },
-                } as NotificationOptions);
-              });
+          // New alert: the incident just moved into standby, or a repeat alert touched standby_notified_at.
+          if (row.status === 'on-standby') {
+            const becameStandby = payload.old?.status !== 'on-standby';
+            const repeated =
+              payload.eventType === 'UPDATE' &&
+              payload.old?.standby_notified_at !== row.standby_notified_at;
+
+            if (becameStandby || repeated) {
+              const el = audioRef.current;
+              if (el && localStorage.getItem(SOUND_KEY) !== 'off') {
+                el.currentTime = 0;
+                el.play().catch(() => {});
+              }
+              if (Notification.permission === 'granted' && document.visibilityState === 'hidden') {
+                navigator.serviceWorker.getRegistration('/sw.js').then((reg) => {
+                  reg?.showNotification('🚨 Emergency Dispatch Alert', {
+                    body: row.resident_description || 'New emergency. Tap to claim.',
+                    tag: `emergency-${row.id}`,
+                    requireInteraction: true,
+                    renotify: true,
+                    vibrate: VIBRATION_PATTERN,
+                    data: { url: '/pwa/responder/dashboard' },
+                  } as NotificationOptions);
+                });
+              }
             }
           }
 
@@ -210,17 +225,34 @@ export default function ResponderDashboardPage() {
             return;
           }
 
-          scheduleLoad();
+          refresh();
         }
       )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'tbl_emergency_responders' },
-        () => scheduleLoad()
+        () => refresh()
       )
-      .subscribe();
+      .subscribe((status, err) => {
+        // Reload once the channel is live, to catch anything sent while it was connecting.
+        if (status === 'SUBSCRIBED') refresh();
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          console.warn('[responder-dashboard] realtime', status, err);
+        }
+      });
+
+    // Safety net: reload when the app comes back to the foreground, and on a timer.
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') refresh();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', refresh);
+    const poll = setInterval(refresh, REFRESH_INTERVAL_MS);
 
     return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', refresh);
+      clearInterval(poll);
       supabase.removeChannel(channel);
     };
   }, [supabase, scheduleLoad]);
