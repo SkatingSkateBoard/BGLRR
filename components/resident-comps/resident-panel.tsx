@@ -9,6 +9,9 @@ import {
   getResidentEmergencyHistoryAction,
   type EmergencyHistoryItem,
 } from "@/app/actions/history-actions";
+import { AccountHeader, ProfileSection, PasswordSection } from "@/components/resident-comps/resident-account";
+import { AlarmChannels } from "@/lib/native-alarm-channels";
+import { readLocationAndMic, geoFailure, mediaFailure, type Perm } from "@/lib/native-permissions";
 
 export type ResidentPanel = "account" | "history" | "announcements" | "blotter";
 
@@ -17,7 +20,7 @@ interface ResidentPanelsProps {
   fullScreen?: boolean;
 }
 
-type PermState = "granted" | "denied" | "prompt" | "unsupported";
+type PermState = Perm;
 type PermissionKey = "notifications" | "location" | "microphone";
 type BadgeTone = "ok" | "bad" | "warn" | "idle";
 type Context = "ios-app" | "ios-browser" | "android-app" | "android-browser" | "desktop";
@@ -249,6 +252,38 @@ export function ResidentPanels({ panel, fullScreen = false }: ResidentPanelsProp
     });
   };
 
+  // When a permission is refused: on the APK, open BGLRR's permission page directly.
+  // In the browser, show the steps.
+  const openDeniedPermission = (key: PermissionKey, reason: string) => {
+    if (Capacitor.isNativePlatform()) {
+      setHelpModal({
+        title: `Turn on ${PERMISSION_LABELS[key]}`,
+        message: `${reason} Turn it on in the screen that opened, then come back.`,
+        steps: [],
+      });
+      AlarmChannels.openAppSettings().catch(() => openEnableHelp(key, reason));
+      return;
+    }
+    openEnableHelp(key, reason);
+  };
+
+  // A message with no steps, shown in the same box.
+  const showNotice = (title: string, message: string) => {
+    setHelpModal({ title, message, steps: [] });
+  };
+
+  // The phone's own location service is switched off. On the APK, open the Location screen.
+  const showLocationOffNotice = () => {
+    const native = Capacitor.isNativePlatform();
+    showNotice(
+      "Turn on Location",
+      native
+        ? "Your phone's location is off. Turn it on in the screen that opened, then try again."
+        : "Your device's location service is off. Turn it on, then try again."
+    );
+    if (native) AlarmChannels.openLocationSettings().catch(() => {});
+  };
+
   // Announcements
   useEffect(() => {
     if (panel !== "announcements") return;
@@ -296,11 +331,16 @@ export function ResidentPanels({ panel, fullScreen = false }: ResidentPanelsProp
     };
   }, [panel]);
 
-  // Live permission states
+  // Live permission states. Read when the account page opens, and again when the phone comes back
+  // from the settings screen, so the badges are never stale.
   useEffect(() => {
     if (panel !== "account") return;
 
-    const refreshPermissions = () => {
+    const refresh = async () => {
+      const rw = await readLocationAndMic();
+      setLocPerm(rw.location);
+      setMicPerm(rw.microphone);
+
       if (Capacitor.isNativePlatform()) {
         PushNotifications.checkPermissions()
           .then((res) =>
@@ -315,27 +355,18 @@ export function ResidentPanels({ panel, fullScreen = false }: ResidentPanelsProp
       } else {
         setNotifPerm("unsupported");
       }
-
-      if (!navigator.permissions) return;
-
-      navigator.permissions
-        .query({ name: "geolocation" })
-        .then((res) => setLocPerm(res.state as PermState))
-        .catch(() => {});
-
-      navigator.permissions
-        .query({ name: "microphone" as PermissionName })
-        .then((res) => setMicPerm(res.state as PermState))
-        .catch(() => {});
     };
 
-    refreshPermissions();
-    document.addEventListener("visibilitychange", refreshPermissions);
-    window.addEventListener("focus", refreshPermissions);
+    refresh();
+    const onReturn = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    document.addEventListener("visibilitychange", onReturn);
+    window.addEventListener("focus", onReturn);
 
     return () => {
-      document.removeEventListener("visibilitychange", refreshPermissions);
-      window.removeEventListener("focus", refreshPermissions);
+      document.removeEventListener("visibilitychange", onReturn);
+      window.removeEventListener("focus", onReturn);
     };
   }, [panel]);
 
@@ -349,7 +380,7 @@ export function ResidentPanels({ panel, fullScreen = false }: ResidentPanelsProp
         await PushNotifications.register();
       } else {
         setNotifPerm("denied");
-        openEnableHelp("notifications", "Notifications are off, so emergency alerts may not reach you.");
+        openDeniedPermission("notifications", "Notifications are off, so emergency alerts may not reach you.");
       }
       return;
     }
@@ -382,12 +413,17 @@ export function ResidentPanels({ panel, fullScreen = false }: ResidentPanelsProp
     navigator.geolocation.getCurrentPosition(
       () => setLocPerm("granted"),
       (err) => {
-        if (err.code === err.PERMISSION_DENIED) {
-          setLocPerm("denied");
-          openEnableHelp("location", "Responders need your location to find you.");
+        const failure = geoFailure(err);
+        if (failure === "denied") {
+          setLocPerm(Capacitor.isNativePlatform() ? "prompt" : "denied");
+          openDeniedPermission("location", "Responders need your location to find you.");
+        } else if (failure === "unavailable") {
+          showLocationOffNotice();
+        } else {
+          showNotice("Location", "Could not get your location. Try again with a clear view of the sky.");
         }
       },
-      { enableHighAccuracy: true }
+      { enableHighAccuracy: true, timeout: 10000 }
     );
   };
 
@@ -400,9 +436,21 @@ export function ResidentPanels({ panel, fullScreen = false }: ResidentPanelsProp
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       stream.getTracks().forEach((track) => track.stop());
       setMicPerm("granted");
-    } catch {
-      setMicPerm("denied");
-      openEnableHelp("microphone", "Microphone access was denied, so voice SOS is off.");
+    } catch (err) {
+      switch (mediaFailure(err)) {
+        case "denied":
+          setMicPerm(Capacitor.isNativePlatform() ? "prompt" : "denied");
+          openDeniedPermission("microphone", "Microphone access was denied, so voice SOS is off.");
+          break;
+        case "no-device":
+          showNotice("Voice SOS", "No microphone was found on this phone.");
+          break;
+        case "busy":
+          showNotice("Voice SOS", "The microphone is being used by another app. Close that app, then try again.");
+          break;
+        default:
+          showNotice("Voice SOS", "Could not turn on the microphone. Try again.");
+      }
     }
   };
 
@@ -410,7 +458,7 @@ export function ResidentPanels({ panel, fullScreen = false }: ResidentPanelsProp
     micPerm === "granted"
       ? "You can call for help by voice."
       : micPerm === "denied"
-        ? "Blocked. Tap for steps to turn it on."
+        ? "Blocked. Tap to turn it on."
         : micPerm === "unsupported"
           ? "Not supported in this browser."
           : "Lets you call for help by voice.";
@@ -467,15 +515,7 @@ export function ResidentPanels({ panel, fullScreen = false }: ResidentPanelsProp
 
         {panel === "account" && (
           <div className="space-y-4">
-            <div className="flex items-center gap-3 rounded-2xl border border-zinc-200 p-4 shadow-sm">
-              <div className="grid h-12 w-12 place-items-center rounded-full bg-[#2020a2] text-lg font-bold text-white">
-                JR
-              </div>
-              <div>
-                <p className="font-bold text-zinc-900">Juan Resident</p>
-                <p className="text-sm text-zinc-500">Resident account</p>
-              </div>
-            </div>
+            <AccountHeader />
 
             {helpModal && (
               <div
@@ -484,11 +524,13 @@ export function ResidentPanels({ panel, fullScreen = false }: ResidentPanelsProp
               >
                 <p className="font-bold">{helpModal.title}</p>
                 <p className="mt-1 leading-relaxed">{helpModal.message}</p>
-                <ol className="mt-3 list-decimal space-y-1 pl-5 leading-relaxed">
-                  {helpModal.steps.map((step, i) => (
-                    <li key={i}>{step}</li>
-                  ))}
-                </ol>
+                {helpModal.steps.length > 0 && (
+                  <ol className="mt-3 list-decimal space-y-1 pl-5 leading-relaxed">
+                    {helpModal.steps.map((step, i) => (
+                      <li key={i}>{step}</li>
+                    ))}
+                  </ol>
+                )}
                 <button
                   type="button"
                   onClick={() => setHelpModal(null)}
@@ -499,13 +541,12 @@ export function ResidentPanels({ panel, fullScreen = false }: ResidentPanelsProp
               </div>
             )}
 
+            <ProfileSection />
+            <PasswordSection />
+
             <div className="overflow-hidden rounded-2xl border border-zinc-200 shadow-sm">
               <SettingRow
                 bordered={false}
-                title="Profile information"
-                subtitle="Name, phone, and address"
-              />
-              <SettingRow
                 title="Notifications"
                 subtitle="Emergency and barangay alerts"
                 badge={permBadge(notifPerm)}
@@ -522,10 +563,6 @@ export function ResidentPanels({ panel, fullScreen = false }: ResidentPanelsProp
                 subtitle={voiceSosSubtitle}
                 badge={permBadge(micPerm)}
                 onClick={handleVoiceSos}
-              />
-              <SettingRow
-                title="Privacy & security"
-                subtitle="Password and account access"
               />
             </div>
 

@@ -1,18 +1,20 @@
 'use client';
 
-// Responder settings sheet: alerts, location, alarm test, log out.
+// Responder settings sheet: alerts, alarm sounds, location, microphone, log out.
 // Works in the Android app (native permissions and FCM) and in the browser (web push).
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { PushNotifications } from '@capacitor/push-notifications';
 import { logout } from '@/app/actions/auth';
 import { savePushSubscription } from '@/app/actions/notify';
 import { getDeviceToken } from '@/lib/native-push-token';
 import { stopNativeGps } from '@/lib/native-gps';
+import { AlarmChannels } from '@/lib/native-alarm-channels';
+import { readLocationAndMic, geoFailure, mediaFailure, type Perm } from '@/lib/native-permissions';
 import AlarmSettings from '@/components/responder-comps/alarm-settings';
 import DutyStatusCard from '@/components/responder-comps/duty-status-card';
-type Perm = 'granted' | 'denied' | 'prompt' | 'unsupported';
+
 type Message = { tone: 'ok' | 'bad'; text: string };
 
 type Props = {
@@ -93,8 +95,16 @@ function SettingRow({
 export default function ResponderSettings({ open, onClose }: Props) {
   const [native, setNative] = useState(false);
   const [soundOn, setSoundOn] = useState(true);
+  const [notif, setNotif] = useState<Perm>('prompt');
+  const [loc, setLoc] = useState<Perm>('prompt');
+  const [locServices, setLocServices] = useState(true);
+  const [mic, setMic] = useState<Perm>('prompt');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<Message | null>(null);
+  const [steps, setSteps] = useState<string[] | null>(null);
 
   useEffect(() => {
+    setNative(Capacitor.isNativePlatform());
     setSoundOn(localStorage.getItem(SOUND_KEY) !== 'off');
   }, []);
 
@@ -103,57 +113,41 @@ export default function ResponderSettings({ open, onClose }: Props) {
     localStorage.setItem(SOUND_KEY, next ? 'on' : 'off');
     setSoundOn(next);
   };
-  const [notif, setNotif] = useState<Perm>('prompt');
-  const [loc, setLoc] = useState<Perm>('prompt');
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<Message | null>(null);
-  const [steps, setSteps] = useState<string[] | null>(null);
 
-  useEffect(() => {
-    setNative(Capacitor.isNativePlatform());
+  // Reads the current permissions. Runs when the sheet opens and again when the phone comes back
+  // from the settings screen, so the badges are never stale.
+  const refreshPermissions = useCallback(async () => {
+    const rw = await readLocationAndMic();
+    setLoc(rw.location);
+    setMic(rw.microphone);
+    setLocServices(rw.locationServices);
+
+    if (Capacitor.isNativePlatform()) {
+      const r = await PushNotifications.checkPermissions().catch(() => null);
+      setNotif(r?.receive === 'granted' ? 'granted' : r?.receive === 'denied' ? 'denied' : 'prompt');
+    } else if ('Notification' in window) {
+      const p = Notification.permission;
+      setNotif(p === 'default' ? 'prompt' : (p as Perm));
+    } else {
+      setNotif('unsupported');
+    }
   }, []);
 
-  // Read the current permission states each time the sheet opens.
   useEffect(() => {
     if (!open) return;
-    let alive = true;
-
-    (async () => {
-      if (Capacitor.isNativePlatform()) {
-        const r = await PushNotifications.checkPermissions().catch(() => null);
-        if (alive) {
-          setNotif(r?.receive === 'granted' ? 'granted' : r?.receive === 'denied' ? 'denied' : 'prompt');
-        }
-      } else if ('Notification' in window) {
-        const p = Notification.permission;
-        if (alive) setNotif(p === 'default' ? 'prompt' : (p as Perm));
-      } else if (alive) {
-        setNotif('unsupported');
-      }
-
-      if (Capacitor.isNativePlatform()) {
-        // The app's own location grant does not show in the web permission check, so ask for a
-        // recent fix instead. Success means on; a denial means blocked; anything else is "Turn on".
-        const state = await new Promise<Perm>((resolve) => {
-          navigator.geolocation.getCurrentPosition(
-            () => resolve('granted'),
-            (e) => resolve(e.code === 1 ? 'denied' : 'prompt'),
-            { maximumAge: 10 * 60_000, timeout: 8000 }
-          );
-        });
-        if (alive) setLoc(state);
-      } else {
-        const geo = await navigator.permissions?.query({ name: 'geolocation' }).catch(() => null);
-        if (alive && geo) setLoc(geo.state as Perm);
-      }
-    })();
-
-    return () => {
-      alive = false;
+    refreshPermissions();
+    const onReturn = () => {
+      if (document.visibilityState === 'visible') refreshPermissions();
     };
-  }, [open]);
+    document.addEventListener('visibilitychange', onReturn);
+    window.addEventListener('focus', onReturn);
+    return () => {
+      document.removeEventListener('visibilitychange', onReturn);
+      window.removeEventListener('focus', onReturn);
+    };
+  }, [open, refreshPermissions]);
 
-  // Always try the real prompt first. Steps show only when the system still refuses.
+  // Always try the real prompt first. Settings open (APK) or steps show (browser) only when refused.
   const turnOnNotifications = async () => {
     setBusy(true);
     setMessage(null);
@@ -163,8 +157,12 @@ export default function ResponderSettings({ open, onClose }: Props) {
         const { receive } = await PushNotifications.requestPermissions();
         if (receive !== 'granted') {
           setNotif('denied');
-          setSteps(blockedSteps(true, 'Notifications'));
-          throw new Error('Notifications are off, so emergency alerts may not reach you.');
+          setMessage({
+            tone: 'bad',
+            text: 'Notifications are off, so emergency alerts may not reach you. Turn them on in the screen that opened.',
+          });
+          AlarmChannels.openAppSettings().catch(() => setSteps(blockedSteps(true, 'Notifications')));
+          return;
         }
         setNotif('granted');
         await PushNotifications.register();
@@ -227,19 +225,83 @@ export default function ResponderSettings({ open, onClose }: Props) {
     navigator.geolocation.getCurrentPosition(
       () => {
         setLoc('granted');
+        setLocServices(true);
         setMessage({ tone: 'ok', text: 'Location is on.' });
       },
       (err) => {
-        if (err.code === err.PERMISSION_DENIED) {
-          setLoc('denied');
-          setSteps(blockedSteps(native, 'Location'));
-          setMessage({ tone: 'bad', text: 'Location is blocked, so your team cannot see you on the map.' });
+        const failure = geoFailure(err);
+        if (failure === 'denied') {
+          if (native) {
+            setLoc('prompt');
+            setMessage({
+              tone: 'bad',
+              text: 'Location is off. Turn it on in the settings screen that opened, then come back.',
+            });
+            AlarmChannels.openAppSettings().catch(() => setSteps(blockedSteps(true, 'Location')));
+          } else {
+            setLoc('denied');
+            setSteps(blockedSteps(false, 'Location'));
+            setMessage({ tone: 'bad', text: 'Location is blocked, so your team cannot see you on the map.' });
+          }
+        } else if (failure === 'unavailable') {
+          // The phone's own location service is switched off.
+          setLocServices(false);
+          setMessage({
+            tone: 'bad',
+            text: native
+              ? "Your phone's location is off. Turn it on in the screen that opened, then try again."
+              : "Your device's location service is off. Turn it on, then try again.",
+          });
+          if (native) AlarmChannels.openLocationSettings().catch(() => {});
         } else {
           setMessage({ tone: 'bad', text: 'Could not get your location. Try again with a clear view of the sky.' });
         }
       },
       { enableHighAccuracy: true, timeout: 10000 }
     );
+  };
+
+  const allowMic = async () => {
+    setMessage(null);
+    setSteps(null);
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setMic('unsupported');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach((track) => track.stop());
+      setMic('granted');
+      setMessage({ tone: 'ok', text: 'Microphone is on.' });
+    } catch (err) {
+      switch (mediaFailure(err)) {
+        case 'denied':
+          if (native) {
+            setMic('prompt');
+            setMessage({
+              tone: 'bad',
+              text: 'Microphone is off. Turn it on in the settings screen that opened, then come back.',
+            });
+            AlarmChannels.openAppSettings().catch(() => setSteps(blockedSteps(true, 'Microphone')));
+          } else {
+            setMic('denied');
+            setSteps(blockedSteps(false, 'Microphone'));
+            setMessage({ tone: 'bad', text: 'Microphone is blocked, so you cannot talk with residents.' });
+          }
+          break;
+        case 'no-device':
+          setMessage({ tone: 'bad', text: 'No microphone was found on this phone.' });
+          break;
+        case 'busy':
+          setMessage({
+            tone: 'bad',
+            text: 'The microphone is being used by another app. Close that app, then try again.',
+          });
+          break;
+        default:
+          setMessage({ tone: 'bad', text: 'Could not turn on the microphone. Try again.' });
+      }
+    }
   };
 
   if (!open) return null;
@@ -290,7 +352,9 @@ export default function ResponderSettings({ open, onClose }: Props) {
             </ol>
           </div>
         )}
-                <DutyStatusCard />
+
+        <DutyStatusCard />
+
         <p className="mb-2 px-1 text-xs font-bold uppercase tracking-wider text-slate-400">Alerts</p>
         <div className="mb-5 overflow-hidden rounded-2xl bg-white shadow-sm">
           <SettingRow
@@ -329,9 +393,24 @@ export default function ResponderSettings({ open, onClose }: Props) {
           <SettingRow
             first
             title="Location"
-            subtitle="Only shared while you are joined to an incident."
-            badge={<PermBadge state={loc} />}
+            subtitle={
+              locServices
+                ? 'Only shared while you are joined to an incident.'
+                : "Your phone's location is off. Tap to turn it on."
+            }
+            badge={<PermBadge state={locServices ? loc : 'prompt'} />}
             onClick={allowLocation}
+          />
+        </div>
+
+        <p className="mb-2 px-1 text-xs font-bold uppercase tracking-wider text-slate-400">Voice</p>
+        <div className="mb-5 overflow-hidden rounded-2xl bg-white shadow-sm">
+          <SettingRow
+            first
+            title="Microphone"
+            subtitle="Lets you talk with residents during an incident."
+            badge={<PermBadge state={mic} />}
+            onClick={allowMic}
           />
         </div>
 

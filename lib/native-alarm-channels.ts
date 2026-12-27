@@ -11,9 +11,20 @@ export type ChannelSpec = {
   alarm: boolean;
 };
 
+export type NativePermissions = {
+  location: 'granted' | 'denied';
+  microphone: 'granted' | 'denied';
+  // False when the phone's own location service (GPS) is switched off.
+  locationServices: boolean;
+};
+
 export interface AlarmChannelsPlugin {
   createChannels(options: { channels: ChannelSpec[] }): Promise<void>;
   openChannelSettings(options: { channelId: string }): Promise<void>;
+  openAppSettings(): Promise<void>;
+  openAppNotificationSettings(): Promise<void>;
+  openLocationSettings(): Promise<void>;
+  getPermissions(): Promise<NativePermissions>;
 }
 
 export const AlarmChannels = registerPlugin<AlarmChannelsPlugin>('AlarmChannels');

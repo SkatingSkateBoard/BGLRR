@@ -478,9 +478,14 @@ export default function ReportingDashboard() {
   };
 
   // "Oo, nandito ako": use the GPS as the location and send straight away. Not pinned.
+   // "Oo, nandito ako": use the GPS as the location and send straight away. Not pinned.
   const handleHere = async () => {
     const gps = await locateMe(false);
     if (!gps) return; // locateError is shown; the reporter can pick "Hindi, ibang lugar" instead
+    if (ENFORCE_BARANGAY_BOUNDARY && !isInsideBarangay(gps.lat, gps.lng)) {
+      setLocateError(OUTSIDE_NOTICE); // shown on this screen; the report is not sent
+      return;
+    }
     await submitReport(gps, null);
   };
 

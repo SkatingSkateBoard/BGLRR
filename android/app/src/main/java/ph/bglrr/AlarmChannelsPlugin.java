@@ -1,15 +1,20 @@
 package ph.bglrr;
 
+import android.Manifest;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.location.LocationManager;
 import android.media.AudioAttributes;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
+import androidx.core.content.ContextCompat;
 import com.getcapacitor.JSArray;
+import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
@@ -64,13 +69,81 @@ public class AlarmChannelsPlugin extends Plugin {
     }
   }
 
+  // Reads what Android itself says about location, microphone, and the phone's location service.
+  @PluginMethod
+  public void getPermissions(PluginCall call) {
+    Context ctx = getContext();
+    boolean location =
+        ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            || ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+    boolean mic =
+        ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+
+    LocationManager lm = (LocationManager) ctx.getSystemService(Context.LOCATION_SERVICE);
+    boolean services =
+        lm != null
+            && (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)
+                || lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER));
+
+    JSObject result = new JSObject();
+    result.put("location", location ? "granted" : "denied");
+    result.put("microphone", mic ? "granted" : "denied");
+    result.put("locationServices", services);
+    call.resolve(result);
+  }
+
   @PluginMethod
   public void openChannelSettings(PluginCall call) {
-    Intent intent = new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS);
-    intent.putExtra(Settings.EXTRA_APP_PACKAGE, getContext().getPackageName());
-    intent.putExtra(Settings.EXTRA_CHANNEL_ID, call.getString("channelId"));
-    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-    getContext().startActivity(intent);
-    call.resolve();
+    try {
+      Intent intent = new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS);
+      intent.putExtra(Settings.EXTRA_APP_PACKAGE, getContext().getPackageName());
+      intent.putExtra(Settings.EXTRA_CHANNEL_ID, call.getString("channelId"));
+      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+      getContext().startActivity(intent);
+      call.resolve();
+    } catch (Exception e) {
+      call.reject(e.getMessage());
+    }
+  }
+
+  // Opens BGLRR's App info page, where Location, Microphone, and Notifications are.
+  @PluginMethod
+  public void openAppSettings(PluginCall call) {
+    try {
+      Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+      intent.setData(Uri.fromParts("package", getContext().getPackageName(), null));
+      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+      getContext().startActivity(intent);
+      call.resolve();
+    } catch (Exception e) {
+      call.reject(e.getMessage());
+    }
+  }
+
+  // Opens BGLRR's notification page, which lists every alarm.
+  @PluginMethod
+  public void openAppNotificationSettings(PluginCall call) {
+    try {
+      Intent intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+      intent.putExtra(Settings.EXTRA_APP_PACKAGE, getContext().getPackageName());
+      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+      getContext().startActivity(intent);
+      call.resolve();
+    } catch (Exception e) {
+      call.reject(e.getMessage());
+    }
+  }
+
+  // Opens the phone's own Location screen, for when the location service is switched off.
+  @PluginMethod
+  public void openLocationSettings(PluginCall call) {
+    try {
+      Intent intent = new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS);
+      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+      getContext().startActivity(intent);
+      call.resolve();
+    } catch (Exception e) {
+      call.reject(e.getMessage());
+    }
   }
 }
