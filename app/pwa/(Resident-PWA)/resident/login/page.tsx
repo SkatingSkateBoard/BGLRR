@@ -68,7 +68,7 @@ export default function ResidentLoginPage() {
 
   return (
 
-    <main className="fixed left-0 top-0 h-lvh w-screen bg-white overflow-y-auto">
+    <main className="fixed left-0 top-0 h-dvh w-screen bg-white overflow-y-auto">
       <div
         className="absolute left-0 top-0 h-lvh w-full"
         style={{ height: bgHeight }}
