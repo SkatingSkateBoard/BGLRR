@@ -10,12 +10,41 @@ import BarangayOutline from "@/components/map/barangay-outline";
 export type LatLng = { lat: number; lng: number };
 export type FlyTarget = LatLng & { key: number };
 
-// Minimal red dot pin.
+// Red map pin with a soft ground shadow, a pulse under the tip, and a drop-in animation.
+// The tip of the pin sits exactly on the location.
 const pinIcon = divIcon({
   className: "",
-  html: `<div style="width:22px;height:22px;border-radius:9999px;background:#dc2626;border:3px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.35)"></div>`,
-  iconSize: [22, 22],
-  iconAnchor: [11, 11],
+  html: `
+    <style>
+      @keyframes emgPulse {
+        from { transform: scale(0.4); opacity: 0.7; }
+        to   { transform: scale(2); opacity: 0; }
+      }
+      @keyframes emgDrop {
+        0%   { transform: translateY(-16px); opacity: 0; }
+        60%  { transform: translateY(2px);   opacity: 1; }
+        100% { transform: translateY(0); }
+      }
+    </style>
+    <div style="position:relative;width:56px;height:64px">
+      <span style="position:absolute;left:14px;top:46px;width:28px;height:10px;border-radius:9999px;background:rgba(220,38,38,.4);animation:emgPulse 1.8s ease-out infinite"></span>
+      <span style="position:absolute;left:17px;top:47px;width:22px;height:8px;border-radius:9999px;background:rgba(0,0,0,.28);filter:blur(2px)"></span>
+      <div style="position:absolute;left:8px;top:0;width:40px;height:52px;animation:emgDrop .4s ease-out">
+        <svg width="40" height="52" viewBox="0 0 40 52" style="display:block;filter:drop-shadow(0 3px 4px rgba(0,0,0,.3))">
+          <defs>
+            <linearGradient id="emgPinGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#f26a6a"/>
+              <stop offset="1" stop-color="#b52626"/>
+            </linearGradient>
+          </defs>
+          <path d="M20 1C9.5 1 1 9.5 1 20c0 13.5 19 31 19 31s19-17.5 19-31C39 9.5 30.5 1 20 1z" fill="url(#emgPinGrad)" stroke="#fff" stroke-width="2.5"/>
+          <circle cx="20" cy="20" r="8" fill="#fff"/>
+          <path d="M20 15.5v9M15.5 20h9" stroke="#b52626" stroke-width="3.2" stroke-linecap="round"/>
+        </svg>
+      </div>
+    </div>`,
+  iconSize: [56, 64],
+  iconAnchor: [28, 51],
 });
 
 // True when a point may be used as the pin. Always true while the boundary check is off.
