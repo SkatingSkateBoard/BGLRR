@@ -4,10 +4,10 @@
 import { operatorOrResponderLogin } from "@/app/actions/auth";
 
 //deps
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import type { FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import IosLocationNotice from '@/components/responder-comps/ios-notify';
+import IosLocationNotice from "@/components/responder-comps/ios-notify";
 import ApkDownloadCard from "@/components/apk-download-card";
 
 export default function ResponderLoginPage() {
@@ -17,7 +17,6 @@ export default function ResponderLoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const [bgHeight, setBgHeight] = useState<number>();
 
   async function handleLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -47,24 +46,20 @@ export default function ResponderLoginPage() {
     router.push("/pwa/resident/login");
   };
 
-  useEffect(() => {
-    const measure = () => setBgHeight(screen.height);
-    measure();
-    const onOrient = () => setTimeout(measure, 300);
-    window.addEventListener("orientationchange", onOrient);
-    return () => window.removeEventListener("orientationchange", onOrient);
-  }, []);
-
   return (
-    <main className="fixed left-0 top-0 h-dvh w-screen bg-white overflow-y-auto">
+    // This is the scroll container. The global html/body rule stops the page from scrolling on its own.
+    <main className="fixed inset-0 overflow-y-auto overscroll-contain bg-white">
       <IosLocationNotice />
-        <div className="absolute inset-0">
+
+      <div className="absolute inset-0">
         <div className="absolute inset-0 bg-gradient-to-b from-[rgba(35,35,184,0.90)] to-white" />
         <div className="absolute inset-0 bg-transparent bg-[radial-gradient(rgba(255,255,255,0.15)_2px,transparent_1px)] [background-size:24px_24px]" />
       </div>
 
-      <div className="relative inset-0 flex items-center justify-center">
-        <div className="flex flex-col h-full place-items-center">
+      {/* min-h-dvh (not a fixed height) lets the page grow. my-auto centers the content without
+          cutting off the top when it's taller than the screen. */}
+      <div className="relative flex min-h-dvh items-center justify-center">
+        <div className="my-auto flex w-full flex-col place-items-center py-6">
           <div className="flex items-end gap-2 mb-auto mt-8">
             <img
               src="/icon_bgl.png"
