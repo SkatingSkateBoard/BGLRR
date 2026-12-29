@@ -21,6 +21,7 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import org.json.JSONObject;
 
+
 @CapacitorPlugin(name = "AlarmChannels")
 public class AlarmChannelsPlugin extends Plugin {
 
@@ -90,6 +91,40 @@ public class AlarmChannelsPlugin extends Plugin {
     result.put("microphone", mic ? "granted" : "denied");
     result.put("locationServices", services);
     call.resolve(result);
+  }
+
+  // Android 14 and later: whether BGLRR may show full-screen alerts. Always true on older Android.
+  @PluginMethod
+  public void canUseFullScreen(PluginCall call) {
+    boolean allowed = true;
+    if (Build.VERSION.SDK_INT >= 34) {
+      NotificationManager nm = (NotificationManager) getContext().getSystemService(Context.NOTIFICATION_SERVICE);
+      allowed = nm != null && nm.canUseFullScreenIntent();
+    }
+    JSObject result = new JSObject();
+    result.put("allowed", allowed);
+    call.resolve(result);
+  }
+
+  // Opens BGLRR's "Full screen notifications" page on Android 14 and later.
+  // Older Android opens the App info page instead.
+  @PluginMethod
+  public void openFullScreenSettings(PluginCall call) {
+    try {
+      Intent intent;
+      if (Build.VERSION.SDK_INT >= 34) {
+        intent = new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT);
+        intent.setData(Uri.parse("package:" + getContext().getPackageName()));
+      } else {
+        intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+        intent.setData(Uri.fromParts("package", getContext().getPackageName(), null));
+      }
+      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+      getContext().startActivity(intent);
+      call.resolve();
+    } catch (Exception e) {
+      call.reject(e.getMessage());
+    }
   }
 
   @PluginMethod

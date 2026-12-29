@@ -14,7 +14,7 @@ import { AlarmChannels } from '@/lib/native-alarm-channels';
 import { readLocationAndMic, geoFailure, mediaFailure, type Perm } from '@/lib/native-permissions';
 import AlarmSettings from '@/components/responder-comps/alarm-settings';
 import DutyStatusCard from '@/components/responder-comps/duty-status-card';
-
+import FullScreenAlertRow from '@/components/responder-comps/full-screen-row';
 type Message = { tone: 'ok' | 'bad'; text: string };
 
 type Props = {
@@ -383,6 +383,7 @@ export default function ResponderSettings({ open, onClose }: Props) {
             }
             onClick={toggleSound}
           />
+          <FullScreenAlertRow />
         </div>
         <div className="mb-5">
           <AlarmSettings />

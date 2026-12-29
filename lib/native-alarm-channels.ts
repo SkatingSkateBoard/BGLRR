@@ -24,6 +24,8 @@ export interface AlarmChannelsPlugin {
   openAppSettings(): Promise<void>;
   openAppNotificationSettings(): Promise<void>;
   openLocationSettings(): Promise<void>;
+  openFullScreenSettings(): Promise<void>;
+  canUseFullScreen(): Promise<{ allowed: boolean }>;
   getPermissions(): Promise<NativePermissions>;
 }
 
