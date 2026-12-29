@@ -115,10 +115,6 @@ export default function ResponderLoginPage() {
               className="text-[14px] p-2 border border-white rounded-[3vw] md:rounded-xl focus:outline-none w-full h-12 bg-white/20"
             />
 
-            <div className="mb-5 font-bold text-blue-700 text-right w-full cursor-pointer hover:underline text-[14px]">
-              Forgot password?
-            </div>
-
             <button
               type="submit"
               disabled={loading}

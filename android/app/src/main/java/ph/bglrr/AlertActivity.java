@@ -20,7 +20,10 @@ import java.util.Date;
 import java.util.Locale;
 
 public class AlertActivity extends Activity {
-
+    public static final String EXTRA_TITLE = "title";
+    public static final String EXTRA_BODY = "body";
+    public static final String EXTRA_NOTIFICATION_ID = "notificationId";
+    
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
