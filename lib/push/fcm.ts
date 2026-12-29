@@ -1,6 +1,7 @@
 // lib/push/fcm.ts
 // Sends Firebase Cloud Messaging (HTTP v1) alarms from the server.
 // Uses fetch and Web Crypto only, so it runs on Cloudflare Workers.
+// Messages are data-only: the Android app builds the alert itself, so it can show it full screen.
 
 type ServiceAccount = { project_id: string; client_email: string; private_key: string };
 
@@ -9,7 +10,8 @@ export type AlarmMessage = {
   title: string;
   body: string;
   data: Record<string, string>; // FCM data values must all be strings
-  sound?: string; // optional override for the channel's sound, for testing
+  fullscreen?: boolean; // show the full-screen alert on the phone
+  sound?: string; // unused now: the sound comes from the channel. Kept so other callers still compile.
 };
 
 let cachedToken: { value: string; expiresAt: number } | null = null;
@@ -101,16 +103,17 @@ export async function sendAlarm(
         body: JSON.stringify({
           message: {
             token,
-            notification: { title: msg.title, body: msg.body },
-            data: msg.data,
+            // Data only, so the app shows the alert itself (full screen when allowed).
+            data: {
+              ...msg.data,
+              title: msg.title,
+              body: msg.body,
+              channelId: msg.channelId,
+              fullscreen: msg.fullscreen ? 'true' : 'false',
+            },
             android: {
               priority: 'HIGH',
               ttl: '60s',
-              notification: {
-                channel_id: msg.channelId,
-                ...(msg.sound ? { sound: msg.sound } : {}),
-                notification_priority: 'PRIORITY_MAX',
-              },
             },
           },
         }),
