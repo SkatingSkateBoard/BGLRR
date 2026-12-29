@@ -53,8 +53,10 @@ export const SORTS: { key: SortKey; label: string }[] = [
   { key: "logAsc", label: "Log ID ascending" },
 ];
 
-export const COLS = "grid grid-cols-[0.9fr_0.9fr_1.6fr_1.2fr] gap-4 items-center";
-export const CARD = "flex flex-col bg-white border-2 border-gray-200 p-5 rounded-sm min-h-0";
+export const COLS =
+  "grid grid-cols-[0.9fr_0.9fr_1.6fr_1.2fr] gap-4 items-center";
+export const CARD =
+  "flex flex-col bg-white border-2 border-gray-200 p-3 rounded-sm min-h-0";
 export const LIST_CARD =
   "flex flex-col flex-1 min-h-0 bg-white border-2 border-gray-200 rounded-sm overflow-hidden";
 export const SUB_CARD =
@@ -68,7 +70,8 @@ export const SCROLL =
   "[&::-webkit-scrollbar-thumb:hover]:bg-indigo-400 [&::-webkit-scrollbar-button]:hidden";
 export const TZ = "Asia/Manila";
 
-export const isCancelled = (r: EmergencyResultRow) => r.tbl_emergency_req?.status === "cancelled";
+export const isCancelled = (r: EmergencyResultRow) =>
+  r.tbl_emergency_req?.status === "cancelled";
 
 export const recordDate = (r: EmergencyResultRow) =>
   (isCancelled(r) ? r.cancelled_at : r.resolved_at) ?? null;
@@ -94,11 +97,18 @@ export const residentName = (r: EmergencyResultRow) => {
 };
 
 export const formatTime = (sec: number) =>
-  `${Math.floor(sec / 60)}:${Math.floor(sec % 60).toString().padStart(2, "0")}`;
+  `${Math.floor(sec / 60)}:${Math.floor(sec % 60)
+    .toString()
+    .padStart(2, "0")}`;
 
 export const formatDate = (iso: string | null | undefined) =>
   iso
-    ? new Date(iso).toLocaleDateString("en-PH", { timeZone: TZ, year: "numeric", month: "short", day: "numeric" })
+    ? new Date(iso).toLocaleDateString("en-PH", {
+        timeZone: TZ,
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+      })
     : "—";
 
 export const formatDateTime = (iso: string | null | undefined) =>
@@ -116,5 +126,10 @@ export const formatDateTime = (iso: string | null | undefined) =>
 
 export const formatClock = (iso: string | null | undefined) =>
   iso
-    ? new Date(iso).toLocaleTimeString("en-PH", { timeZone: TZ, hour: "numeric", minute: "2-digit", hour12: true })
+    ? new Date(iso).toLocaleTimeString("en-PH", {
+        timeZone: TZ,
+        hour: "numeric",
+        minute: "2-digit",
+        hour12: true,
+      })
     : "—";

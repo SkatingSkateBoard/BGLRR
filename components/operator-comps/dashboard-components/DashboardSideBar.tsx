@@ -12,6 +12,7 @@ import { HistoryPage } from "./History";
 import { BlotterScreen } from "./Blotter";
 import AnalyticsDashboard from "./Analytics";
 import { OperatorAlarm } from "./OperatorAlarm";
+import { ExportSummary } from "./ExportSummary";
 
 export function DashboardSideBar() {
   // CSS CLASSES
@@ -106,9 +107,9 @@ export function DashboardSideBar() {
         .select("*", { count: "exact", head: true })
         .eq("status", "pending"),
       supabase
-      .from("tbl_appointment_blotter")
-      .select("*", { count: "exact", head: true })
-      .eq("blotter_status", "pending"),
+        .from("tbl_appointment_blotter")
+        .select("*", { count: "exact", head: true })
+        .eq("blotter_status", "pending"),
     ]);
 
     [em, res, ap].forEach((r) => {
@@ -244,19 +245,21 @@ export function DashboardSideBar() {
 
   const screens: Record<string, React.ReactNode> = {
     Overview: (
-    <div className="flex-1 min-h-0 overflow-y-auto">
-      <AnalyticsDashboard />
-    </div>
-    ), 
+      <div className="flex-1 min-h-0 overflow-y-auto">
+        <AnalyticsDashboard />
+      </div>
+    ),
     History: <HistoryPage />,
     Emergencies: <EmergenciesScreen />,
     Residents: <RegisteredScreen />,
     "Blotter Appointments": <BlotterScreen />,
     Announcements: <AnnouncementsScreen />,
-    "Export Summary": <PlaceholderScreen title="Export Summary" />,
+    "Export Summary": <ExportSummary />,
   };
 
-  const menuScreen = screens[activeTab] || <PlaceholderScreen title="Overview" />;
+  const menuScreen = screens[activeTab] || (
+    <PlaceholderScreen title="Overview" />
+  );
 
   return (
     <div className="relative h-screen w-full bg-white flex flex-row font-body">
