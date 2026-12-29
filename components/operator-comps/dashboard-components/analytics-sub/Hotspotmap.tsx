@@ -1,7 +1,7 @@
-'use client';
+"use client";
 
-import { useEffect, useMemo, useState } from 'react';
-import L from 'leaflet';
+import { useEffect, useMemo, useState } from "react";
+import L from "leaflet";
 import {
   CircleMarker,
   MapContainer,
@@ -10,17 +10,17 @@ import {
   TileLayer,
   useMap,
   useMapEvents,
-} from 'react-leaflet';
-import 'leaflet/dist/leaflet.css';
-import type { Hotspot } from './types';
-import { CATEGORY_META } from './types';
-import { formatManila } from './utils';
-import BarangayOutline from '@/components/map/barangay-outline';
+} from "react-leaflet";
+import "leaflet/dist/leaflet.css";
+import type { Hotspot } from "./types";
+import { CATEGORY_META } from "./types";
+import { formatManila } from "./utils";
+import BarangayOutline from "@/components/map/barangay-outline";
 
 const DEFAULT_CENTER: [number, number] = [14.7333, 121.06]; // Barangay Greater Lagro
 const MAX_ZOOM = 19;
 const CLUSTER_PX = 48;
-const FALLBACK_COLOR = '#94a3b8';
+const FALLBACK_COLOR = "#94a3b8";
 
 interface Cluster {
   key: string;
@@ -57,7 +57,8 @@ function buildClusters(map: L.Map, items: Hotspot[], zoom: number): Cluster[] {
 
 function dominantColor(items: Hotspot[]) {
   const counts = new Map<string, number>();
-  for (const h of items) counts.set(h.category, (counts.get(h.category) ?? 0) + 1);
+  for (const h of items)
+    counts.set(h.category, (counts.get(h.category) ?? 0) + 1);
   let best = items[0].category;
   let bestCount = 0;
   counts.forEach((n, cat) => {
@@ -72,7 +73,7 @@ function dominantColor(items: Hotspot[]) {
 function clusterIcon(count: number, color: string) {
   const size = count < 10 ? 34 : count < 100 ? 42 : 50;
   return L.divIcon({
-    className: '',
+    className: "",
     iconSize: [size, size],
     html: `<div style="width:${size}px;height:${size}px;display:flex;align-items:center;justify-content:center;border-radius:9999px;background:${color};border:2px solid #fff;box-shadow:0 0 0 5px ${color}40;color:#fff;font-size:13px;font-weight:700;">${count}</div>`,
   });
@@ -85,10 +86,10 @@ function IncidentDetails({ h }: { h: Hotspot }) {
       <p>
         <span className="font-medium" style={{ color: colorOf(h.category) }}>
           {labelOf(h.category)}
-        </span>{' '}
+        </span>{" "}
         · {h.status}
       </p>
-      <p>Resident pinned: {h.is_pinned ? 'Yes' : 'No'}</p>
+      <p>Resident pinned: {h.is_pinned ? "Yes" : "No"}</p>
       <p className="text-gray-500">{formatManila(h.created_at)}</p>
       {h.summary && <p className="text-gray-600">{h.summary}</p>}
     </div>
@@ -129,7 +130,10 @@ function ClusterLayer({ hotspots }: { hotspots: Hotspot[] }) {
   const [zoom, setZoom] = useState(() => map.getZoom());
   useMapEvents({ zoomend: () => setZoom(map.getZoom()) });
 
-  const clusters = useMemo(() => buildClusters(map, hotspots, zoom), [map, hotspots, zoom]);
+  const clusters = useMemo(
+    () => buildClusters(map, hotspots, zoom),
+    [map, hotspots, zoom],
+  );
 
   return (
     <>
@@ -142,7 +146,12 @@ function ClusterLayer({ hotspots }: { hotspots: Hotspot[] }) {
               key={c.key}
               center={[h.lat, h.lng]}
               radius={9}
-              pathOptions={{ color: '#ffffff', weight: 2, fillColor: color, fillOpacity: 0.9 }}
+              pathOptions={{
+                color: "#ffffff",
+                weight: 2,
+                fillColor: color,
+                fillOpacity: 0.9,
+              }}
             >
               <Popup>
                 <IncidentDetails h={h} />
@@ -152,7 +161,9 @@ function ClusterLayer({ hotspots }: { hotspots: Hotspot[] }) {
         }
 
         const sameSpot = c.items.every(
-          (h) => h.lat.toFixed(6) === c.items[0].lat.toFixed(6) && h.lng.toFixed(6) === c.items[0].lng.toFixed(6),
+          (h) =>
+            h.lat.toFixed(6) === c.items[0].lat.toFixed(6) &&
+            h.lng.toFixed(6) === c.items[0].lng.toFixed(6),
         );
         const canSplit = zoom < MAX_ZOOM && !sameSpot;
         const icon = clusterIcon(c.items.length, dominantColor(c.items));
@@ -166,7 +177,9 @@ function ClusterLayer({ hotspots }: { hotspots: Hotspot[] }) {
               eventHandlers={{
                 click: () =>
                   map.fitBounds(
-                    L.latLngBounds(c.items.map((h) => [h.lat, h.lng] as [number, number])),
+                    L.latLngBounds(
+                      c.items.map((h) => [h.lat, h.lng] as [number, number]),
+                    ),
                     { padding: [60, 60], maxZoom: MAX_ZOOM },
                   ),
               }}
@@ -184,7 +197,10 @@ function ClusterLayer({ hotspots }: { hotspots: Hotspot[] }) {
                 </p>
                 <ul className="max-h-48 space-y-2 overflow-y-auto pr-1">
                   {c.items.map((h) => (
-                    <li key={h.id} className="border-t border-gray-100 pt-2 first:border-0 first:pt-0">
+                    <li
+                      key={h.id}
+                      className="border-t border-gray-100 pt-2 first:border-0 first:pt-0"
+                    >
                       <IncidentDetails h={h} />
                     </li>
                   ))}
@@ -209,6 +225,7 @@ export default function HotspotMap({ hotspots }: { hotspots: Hotspot[] }) {
 
   return (
     <MapContainer
+      attributionControl={false}
       center={DEFAULT_CENTER}
       zoom={15}
       maxZoom={MAX_ZOOM}
