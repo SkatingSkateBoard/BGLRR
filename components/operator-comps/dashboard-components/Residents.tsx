@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState, type WheelEvent } from "react";
+import { DynamicIcon } from "lucide-react/dynamic";
 import { createClient } from "@/utils/supabase/client";
 import { approveResident, rejectResident } from "@/app/actions/verify";
 
@@ -30,9 +31,27 @@ type Resident = {
   age: number;
   gender: string;
   email: string;
+  status: string;
+  created_at?: string | null;
   address_info: AddressInfo | null;
   medical_info: MedicalInfo | null;
 };
+
+type Tab = "Pending" | "Accepted" | "Rejected";
+type SortOption = "Oldest" | "Newest" | "Permanent" | "Temporary";
+
+const TABS: Tab[] = ["Pending", "Accepted", "Rejected"];
+const SORT_OPTIONS: SortOption[] = ["Oldest", "Newest", "Permanent", "Temporary"];
+const ITEMS_PER_PAGE = 8;
+
+const formatDate = (value?: string | null) =>
+  value
+    ? new Date(value).toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      })
+    : "N/A";
 
 export function RegisteredScreen() {
   const supabase = createClient();
@@ -40,27 +59,36 @@ export function RegisteredScreen() {
   const [residents, setResidents] = useState<Resident[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<number | null>(null);
-  const [selectedResident, setSelectedResident] = useState<Resident | null>(null);
-  const [reason, setReason] = useState<string>("");
-  const [isRejecting, setIsRejecting] = useState(false);
+
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const selectedResident = residents.find((r) => r.id === selectedId) ?? null;
+
+  const [activeTab, setActiveTab] = useState<Tab>("Pending");
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [sortFilters, setSortFilters] = useState<SortOption[]>([]);
+  const [showSortWindow, setShowSortWindow] = useState(false);
+
+  const [pendingAction, setPendingAction] = useState<"approve" | "reject" | null>(null);
+  const [reason, setReason] = useState("");
 
   const [proofUrl, setProofUrl] = useState<string | null>(null);
   const [loadingProof, setLoadingProof] = useState(false);
-  const [isLightboxOpen, setIsLightboxOpen] = useState(false)
+  const [isLightboxOpen, setIsLightboxOpen] = useState(false);
 
-   useEffect(() => {
+  const proofPath = selectedResident?.address_info?.proof_of_accommodation ?? null;
+
+  useEffect(() => {
     let isMounted = true;
     setProofUrl(null); // Clear the previous resident's image immediately
-
-    const filePath = selectedResident?.address_info?.proof_of_accommodation;
-    if (!filePath) return;
+    if (!proofPath) return;
 
     const fetchSignedUrl = async () => {
       setLoadingProof(true);
       try {
         const { data, error } = await supabase.storage
           .from("accommodation-photos")
-          .createSignedUrl(filePath, 3600); // Valid for 1 hour
+          .createSignedUrl(proofPath, 3600); // Valid for 1 hour
 
         if (error) throw error;
         if (isMounted && data?.signedUrl) {
@@ -78,7 +106,7 @@ export function RegisteredScreen() {
     return () => {
       isMounted = false; // Prevents race conditions if operator clicks quickly between residents
     };
-  }, [selectedResident]);
+  }, [proofPath]);
 
   const fetchPendingResidents = async () => {
     try {
@@ -113,233 +141,457 @@ export function RegisteredScreen() {
     fetchPendingResidents();
   }, []);
 
-  const handleStatusChange = async (id: number, actionType: "approve" | "reject", reason?: string) => {
+  // ---------- list state helpers ----------
+
+  const closeAction = () => {
+    setPendingAction(null);
+    setReason("");
+  };
+
+  const selectResident = (id: number | null) => {
+    setSelectedId(id);
+    closeAction();
+  };
+
+  const changeTab = (tab: Tab) => {
+    setActiveTab(tab);
+    setPage(1);
+    selectResident(null);
+  };
+
+  const toggleSort = (option: SortOption) => {
+    setSortFilters((prev) =>
+      prev.includes(option) ? prev.filter((o) => o !== option) : [...prev, option],
+    );
+    setPage(1);
+  };
+
+  const visibleResidents = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    let list = residents.filter((r) => r.status?.toLowerCase() === activeTab.toLowerCase());
+
+    if (query) {
+      list = list.filter(
+        (r) =>
+          `${r.first_name} ${r.last_name}`.toLowerCase().includes(query) ||
+          (r.email ?? "").toLowerCase().includes(query),
+      );
+    }
+
+    // Permanent / Temporary filter (only applies when exactly one of them is chosen)
+    const wantsPermanent = sortFilters.includes("Permanent");
+    const wantsTemporary = sortFilters.includes("Temporary");
+    if (wantsPermanent !== wantsTemporary) {
+      list = list.filter(
+        (r) => Boolean(r.address_info?.has_permanent_address) === wantsPermanent,
+      );
+    }
+
+    // Oldest / Newest sort (only applies when exactly one of them is chosen)
+    const newest = sortFilters.includes("Newest");
+    const oldest = sortFilters.includes("Oldest");
+    if (newest !== oldest) {
+      const direction = newest ? -1 : 1;
+      list = [...list].sort(
+        (a, b) =>
+          direction *
+          (new Date(a.created_at ?? 0).getTime() - new Date(b.created_at ?? 0).getTime()),
+      );
+    }
+
+    return list;
+  }, [residents, activeTab, search, sortFilters]);
+
+  const totalPages = Math.max(1, Math.ceil(visibleResidents.length / ITEMS_PER_PAGE));
+  const currentPage = Math.min(page, totalPages);
+  const pageItems = visibleResidents.slice(
+    (currentPage - 1) * ITEMS_PER_PAGE,
+    currentPage * ITEMS_PER_PAGE,
+  );
+
+  const turnPage = (direction: 1 | -1) =>
+    setPage((p) => Math.min(totalPages, Math.max(1, p + direction)));
+
+  // Mouse wheel at the top/bottom of the list turns the page (throttled)
+  let lastTurn = 0;
+  const handleWheel = (e: WheelEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    const atTop = el.scrollTop <= 0;
+    const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
+    const now = Date.now();
+    if (now - lastTurn < 400) return;
+
+    if (e.deltaY > 0 && atBottom) {
+      lastTurn = now;
+      turnPage(1);
+    } else if (e.deltaY < 0 && atTop) {
+      lastTurn = now;
+      turnPage(-1);
+    }
+  };
+
+  // ---------- actions ----------
+
+  const handleConfirm = async () => {
+    if (!selectedResident || !pendingAction) return;
+    if (pendingAction === "reject" && !reason.trim()) return;
+
+    const id = selectedResident.id;
     setBusyId(id);
     try {
-      if (actionType === "approve") {
+      if (pendingAction === "approve") {
         await approveResident(id);
       } else {
-        await rejectResident(id, reason || "");
+        await rejectResident(id, reason.trim());
       }
       setResidents((prev) => prev.filter((r) => r.id !== id));
-      if (selectedResident?.id === id) {
-        setSelectedResident(null);
-        setIsRejecting(false);
-        setReason("");
-      }
+      setSelectedId(null);
     } catch (err) {
       alert(`Failed to complete action: ${err}`);
     } finally {
       setBusyId(null);
+      closeAction();
     }
   };
 
-   return (
-    <main className="min-h-screen p-5 sm:p-8 md:p-12 bg-gray-50 text-gray-900">
-      <div className="max-w-7xl mx-auto flex flex-col lg:flex-row gap-8">
-        
-        {/* Resident Registry List */}
-        <section className="flex-1 p-5 sm:p-8 border border-gray-200 rounded-2xl bg-white shadow-sm">
-          <h1 className="m-0 mb-6 text-2xl sm:text-3xl font-extrabold tracking-wide text-gray-900">
-            Pending Residents
-          </h1>
+  // ---------- render ----------
 
-          {loading ? (
-            <p className="m-0 font-semibold text-gray-500">Loading pending residents...</p>
-          ) : residents.length === 0 ? (
-            <p className="m-0 p-6 rounded-xl text-center font-semibold text-gray-500 bg-white border border-gray-100 shadow-sm">
-              No pending residents found.
-            </p>
-          ) : (
-            <div>
-              <h2 className="flex items-center gap-2 m-0 mb-4 font-extrabold text-gray-900">
-                Pending Registrations{" "}
-                <span className="min-w-[1.7rem] px-2 py-0.5 rounded-full text-center text-xs font-bold text-gray-600 bg-gray-100 border border-gray-200">
-                  {residents.length}
-                </span>
-              </h2>
+  const mainScreenClass = `
+    grid grid-cols-3 grid-rows-1 w-full h-full items-center justify-center p-6 gap-7
+  `;
 
-              {residents.map((resident) => (
-                <article
-                  key={resident.id}
-                  onClick={() => {
-                    setSelectedResident(resident);
-                    setIsRejecting(false);
-                    setReason("");
-                  }}
-                  className={`flex flex-col sm:flex-row items-start sm:items-center gap-4 mb-4 p-5 border rounded-xl bg-white shadow-sm cursor-pointer transition-all hover:border-blue-400 ${
-                    selectedResident?.id === resident.id ? "border-blue-500 ring-2 ring-blue-500/10" : "border-gray-200"
-                  }`}
-                >
-                  <div className="shrink-0 w-12 h-12 grid place-items-center rounded-full text-sm font-black text-blue-600 bg-gray-50 border border-gray-200">
-                    {`${resident.first_name?.[0] ?? ""}${resident.last_name?.[0] ?? ""}`.toUpperCase()}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <h3 className="m-0 text-base font-extrabold text-gray-900">
-                      {resident.first_name} {resident.last_name}
-                    </h3>
-                    <p className="m-0 mt-1 text-xs text-gray-500 truncate">{resident.email || "No email"}</p>
-                  </div>
-                  <span className="text-xs font-bold text-blue-600">Review Application →</span>
-                </article>
-              ))}
-            </div>
-          )}
-        </section>
+  const screenContentClass = `
+    grid grid-rows-8 h-full w-full gap-1
+  `;
 
-        <section className="w-full lg:w-[450px] shrink-0">
-          {selectedResident ? (
-            <div className="sticky top-6 p-6 border border-gray-200 rounded-2xl bg-white shadow-sm">
-              <div className="flex justify-between items-start mb-6">
-                <div>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-black tracking-widest uppercase text-amber-700 bg-amber-50 border border-amber-200">
-                    Full Profile
-                  </span>
-                  <h2 className="m-0 mt-2 text-xl font-black text-gray-900">
-                    {selectedResident.first_name} {selectedResident.last_name}
-                    {selectedResident.suffix ? ` ${selectedResident.suffix}` : ""}
-                  </h2>
+  const screenContentWindowClass = `
+    flex flex-col bg-white border-2 border-gray-200 p-5 rounded-sm
+  `;
+
+  const name = (r: Resident) =>
+    `${r.first_name} ${r.last_name}${r.suffix ? ` ${r.suffix}` : ""}`;
+
+  return (
+    <div className={mainScreenClass}>
+      <div
+        className={`${screenContentClass} col-span-3 xl:col-span-2 grid-rows-[0.3fr_auto_minmax(0,7fr)]!`}
+      >
+        {/* Info bar + search */}
+        <div className={`${screenContentWindowClass} flex-row items-center gap-2`}>
+          <DynamicIcon name="info" className="text-gray-400 p-1" strokeWidth={2.2} />
+          <p className="text-gray-400">All registered residents are displayed here.</p>
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
+            placeholder="Search name or email..."
+            className="flex flex-row ml-auto bg-gray-100 p-2 px-4 rounded-md lg:w-[300px] w-[230px] text-gray-400 outline-none focus:ring-0 focus:ring-indigo-200 text-gray-700 placeholder:text-gray-400"
+          />
+        </div>
+
+        {/* Tabs + page label + sort/filter */}
+        <div className="flex flex-row w-full py-2 items-start gap-3 px-3">
+          {TABS.map((tab) => (
+            <button
+              key={tab}
+              onClick={() => changeTab(tab)}
+              className={`flex justify-center items-center h-full w-auto px-4 py-2 rounded-md cursor-pointer ${
+                activeTab === tab
+                  ? "text-indigo-700 bg-indigo-100 font-semibold hover:bg-indigo-200"
+                  : "text-gray-500 hover:bg-gray-200"
+              }`}
+            >
+              {tab}
+            </button>
+          ))}
+
+          <div className="flex flex-row justify-center items-center text-gray-500 ml-auto w-auto h-full gap-2 relative">
+            {showSortWindow && (
+              <>
+                <div className="fixed inset-0 z-40" onClick={() => setShowSortWindow(false)} />
+                <div className="absolute right-5 top-6 mb-2 w-46 bg-white border flex flex-col border-gray-200 rounded-lg shadow-lg z-50 p-4 gap-3">
+                  <p className="font-bold">Sort by</p>
+                  {SORT_OPTIONS.map((option) => (
+                    <button
+                      key={option}
+                      onClick={() => toggleSort(option)}
+                      className={`flex w-full hover:bg-indigo-50 items-start py-2 rounded-lg px-3 ${
+                        sortFilters.includes(option) ? "bg-indigo-100 text-indigo-700 font-semibold" : ""
+                      }`}
+                    >
+                      {option}
+                    </button>
+                  ))}
                 </div>
-                <button 
-                  onClick={() => {
-                    setSelectedResident(null);
-                    setIsRejecting(false);
-                    setReason("");
-                  }} 
-                  className="text-xs font-bold text-gray-400 hover:text-gray-600"
-                >
-                  Close
-                </button>
-              </div>
+              </>
+            )}
+            Page {currentPage} of {totalPages}
+            <button className="cursor-pointer" onClick={() => setShowSortWindow((v) => !v)}>
+              <DynamicIcon
+                name="list-filter"
+                className="text-gray-500 p-1 hover:text-gray-700"
+                strokeWidth={2.2}
+              />
+            </button>
+          </div>
+        </div>
 
-              <div className="space-y-4 mb-6">
-                <div>
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-gray-400 mb-2">Resident Info</h4>
-                  <ul className="list-none p-0 m-0 space-y-1 text-sm font-semibold text-gray-800">
-                    <li><span className="text-gray-400 font-normal">Age:</span> {selectedResident.age ?? "N/A"}</li>
-                    <li><span className="text-gray-400 font-normal">Sex:</span> {selectedResident.gender || "N/A"}</li>
-                    <li><span className="text-gray-400 font-normal">Phone:</span> {selectedResident.phone_number || "N/A"}</li>
-                  </ul>
-                </div>
-                
-                <div className="pt-4 border-t border-gray-100">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-gray-400 mb-2">Address Info</h4>
-                  {selectedResident.address_info ? (
-                  <div className="space-y-2 text-sm font-semibold text-gray-800">
-                    <p className="m-0"><span className="text-gray-400 font-normal">Current:</span> {selectedResident.address_info.current_address || "N/A"}</p>
-                    <p className="m-0"><span className="text-gray-400 font-normal">Permanent:</span> {selectedResident.address_info.has_permanent_address ? "Yes" : "No"}</p>
-                    
-                    {selectedResident.address_info.proof_of_accommodation && (
-                      <div className="pt-2">
-                        <div className="flex items-center justify-between mb-1">
-                          <span className="text-gray-400 font-normal">Proof of Accommodation:</span>
-                        </div>
+        {/* Table */}
+        <div className={`${screenContentWindowClass} min-h-0`}>
+          <div className="grid w-full h-10 text-gray-400 border-b-2 border-gray-100 grid-cols-[0.6fr_1.5fr_0.6fr]">
+            <p className="flex justify-start">Date</p>
+            <p>Name &amp; Email</p>
+          </div>
 
-                        {loadingProof ? (
-                          <div className="h-32 w-full rounded-lg bg-gray-100 animate-pulse flex items-center justify-center text-xs text-gray-400">
-                            Loading document...
-                          </div>
-                        ) : proofUrl ? (
-                          <img
-                            src={proofUrl}
-                            alt="Proof of Accommodation"
-                            onClick={() => setIsLightboxOpen(true)}
-                            title="Click to enlarge"
-                            className="w-full max-h-64 object-contain rounded-lg border border-gray-200 bg-gray-50 cursor-zoom-in hover:opacity-90 transition-opacity"
-                          />
-                        ) : (
-                          <p className="m-0 text-xs text-red-500">Unable to load document.</p>
+          <div
+            onWheel={handleWheel}
+            className="flex flex-col w-[calc(100%+47px)] -ml-[30px] pl-[27px] pr-5 divide-y divide-gray-200 overflow-y-scroll min-h-0 flex-1"
+          >
+            {loading ? (
+              <p className="py-6 text-center font-semibold text-gray-500">
+                Loading pending residents...
+              </p>
+            ) : pageItems.length === 0 ? (
+              <p className="py-6 text-center font-semibold text-gray-400">No residents found.</p>
+            ) : (
+              pageItems.map((resident) => {
+                const isSelected = selectedId === resident.id;
+                const isBusy = busyId === resident.id;
+
+                return (
+                  <div
+                    key={resident.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => selectResident(resident.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") selectResident(resident.id);
+                    }}
+                    className={`grid grid-cols-[0.6fr_1.5fr_0.6fr] items-center py-3 shrink-0 grow-0 text-gray-600 w-full text-left hover:bg-gray-50 ${
+                      isSelected
+                        ? `relative isolate before:content-[''] before:absolute before:top-0 before:h-full before:w-[5px] before:-left-[19px] before:bg-indigo-700 after:content-[''] after:absolute after:inset-y-0 after:-left-[22px] after:-right-5 after:-z-10 after:bg-indigo-50`
+                        : ""
+                    }`}
+                  >
+                    <p>{formatDate(resident.created_at)}</p>
+
+                    <div className="flex flex-col min-w-0">
+                      <p>{name(resident)}</p>
+                      <p className="text-gray-400 truncate">{resident.email || "No email"}</p>
+                    </div>
+
+                    {isSelected && (
+                      <div className="grid grid-cols-[1fr_1fr] gap-2 text-white relative">
+                        {pendingAction && (
+                          <>
+                            <div
+                              className="fixed inset-0 z-100"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                closeAction();
+                              }}
+                              onWheel={(e) => e.stopPropagation()}
+                            />
+                            <div
+                              className="fixed right-5 top-6 mb-2 w-120 bg-white border flex flex-col text-indigo-700 border-gray-200 rounded-lg shadow-xl z-110 p-4 gap-3"
+                              onClick={(e) => e.stopPropagation()}
+                              onWheel={(e) => e.stopPropagation()}
+                            >
+                              {pendingAction === "approve" ? (
+                                <>
+                                  <p className="font-bold flex flex-row w-full gap-2 items-center">
+                                    <DynamicIcon name="square-pen" className="p-0.5" strokeWidth={2.6} />
+                                    Accept this resident?
+                                  </p>
+                                  <div className="grid grid-cols-[1fr_1fr] w-full py-1 gap-4">
+                                    <button
+                                      className="bg-gray-200 py-2 rounded-md text-gray-600 hover:bg-gray-300 cursor-pointer"
+                                      onClick={closeAction}
+                                    >
+                                      Cancel
+                                    </button>
+                                    <button
+                                      disabled={isBusy}
+                                      className="bg-indigo-800 py-2 rounded-md text-white hover:bg-indigo-900 cursor-pointer disabled:opacity-50"
+                                      onClick={handleConfirm}
+                                    >
+                                      {isBusy ? "Working…" : "Confirm"}
+                                    </button>
+                                  </div>
+                                </>
+                              ) : (
+                                <>
+                                  <p className="font-bold flex flex-row w-full gap-2 items-center text-red-600">
+                                    <DynamicIcon name="gavel" className="p-0.5" strokeWidth={2.6} />
+                                    Reason for rejection
+                                  </p>
+                                  <textarea
+                                    className="w-full resize-none h-35 text-gray-900 bg-indigo-50 p-3 rounded-lg ring-0 outline-none border-2 border-indigo-100"
+                                    value={reason}
+                                    onChange={(e) => setReason(e.target.value)}
+                                    placeholder="Type a reason..."
+                                  />
+                                  <div className="grid grid-cols-[1fr_1fr] w-full py-1 gap-4">
+                                    <button
+                                      className="bg-gray-200 py-2 rounded-md text-gray-600 hover:bg-gray-300 cursor-pointer"
+                                      onClick={closeAction}
+                                    >
+                                      Cancel
+                                    </button>
+                                    <button
+                                      disabled={isBusy || !reason.trim()}
+                                      className="bg-red-600 py-2 rounded-md text-white hover:bg-red-700 cursor-pointer disabled:opacity-50"
+                                      onClick={handleConfirm}
+                                    >
+                                      {isBusy ? "Working…" : "Confirm"}
+                                    </button>
+                                  </div>
+                                </>
+                              )}
+                            </div>
+                          </>
                         )}
+
+                        <button
+                          disabled={isBusy}
+                          title="Accept"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setPendingAction("approve");
+                            setReason("");
+                          }}
+                          className="flex justify-center bg-green-400 py-2 rounded-md border-2 border-green-600 cursor-pointer hover:bg-green-500 disabled:opacity-50"
+                        >
+                          <DynamicIcon name="check" className="text-green-50" strokeWidth={2.2} />
+                        </button>
+                        <button
+                          disabled={isBusy}
+                          title="Reject"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setPendingAction("reject");
+                            setReason("");
+                          }}
+                          className="flex justify-center bg-red-400 py-2 rounded-md border-2 border-red-600 cursor-pointer hover:bg-red-500 disabled:opacity-50"
+                        >
+                          <DynamicIcon name="x" className="text-red-50" strokeWidth={2.2} />
+                        </button>
                       </div>
                     )}
                   </div>
-                  ) : (
-                    <p className="m-0 text-xs italic text-gray-400">No address details submitted.</p>
-                  )}
-                </div>
-                <div className="pt-4 border-t border-gray-100">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-gray-400 mb-2">Medical History</h4>
-                  {selectedResident.medical_info ? (
-                    <div className="space-y-1 text-sm font-semibold text-gray-800">
-                      <p className="m-0"><span className="text-gray-400 font-normal">History declared:</span> {selectedResident.medical_info.has_history ? "Yes" : "None"}</p>
-                      {selectedResident.medical_info.medical_description && (
-                        <p className="m-0 p-2 text-xs bg-gray-50 border border-gray-200 rounded-lg text-gray-700">{selectedResident.medical_info.medical_description}</p>
-                      )}
-                      <p className="m-0 pt-1"><span className="text-gray-400 font-normal">ICE Contact:</span> {selectedResident.medical_info.emergency_person || "N/A"}</p>
-                      <p className="m-0"><span className="text-gray-400 font-normal">ICE Phone:</span> {selectedResident.medical_info.emergency_contact_number || "N/A"}</p>
-                    </div>
-                  ) : (
-                    <p className="m-0 text-xs italic text-gray-400">No medical details submitted.</p>
-                  )}
-                </div>
-              </div>
-              {/* Action Buttons & Rejection Panel Form */}
-              <div className="pt-4 border-t border-gray-100">
-                {isRejecting ? (
-                  <div className="space-y-3">
-                    <div>
-                      <label className="block text-xs font-bold uppercase tracking-wider text-red-500 mb-1.5">
-                        Reason for Rejection
-                      </label>
-                      <textarea
-                        rows={3}
-                        value={reason}
-                        onChange={(e) => setReason(e.target.value)}
-                        placeholder="Provide details on why this application was denied..."
-                        className="w-full p-2.5 text-sm font-medium border border-gray-200 rounded-xl bg-gray-50 text-gray-900 focus:outline-none focus:border-red-400 focus:bg-white resize-none"
-                      />
-                    </div>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsRejecting(false);
-                          setReason("");
-                        }}
-                        className="px-3 py-2 text-xs font-bold text-gray-500 hover:text-gray-700 bg-gray-100 rounded-lg"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busyId === selectedResident.id || !reason.trim()}
-                        onClick={() => handleStatusChange(selectedResident.id, "reject", reason)}
-                        className="flex-1 py-2 rounded-xl text-white text-sm font-bold bg-red-600 hover:bg-red-700 disabled:opacity-50"
-                      >
-                        {busyId === selectedResident.id ? "Working…" : "Confirm Rejection"}
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex gap-3">
-                    <button
-                      className="flex-1 px-4 py-2.5 rounded-xl text-white font-bold disabled:opacity-50 bg-blue-600 hover:bg-blue-700 shadow-sm"
-                      disabled={busyId === selectedResident.id}
-                      onClick={() => handleStatusChange(selectedResident.id, "approve")}
-                    >
-                      {busyId === selectedResident.id ? "Working…" : "Approve"}
-                    </button>
-                    <button
-                      className="flex-1 px-4 py-2.5 rounded-xl text-white font-bold disabled:opacity-50 bg-red-600 hover:bg-red-700 shadow-sm"
-                      disabled={busyId === selectedResident.id}
-                      onClick={() => setIsRejecting(true)}
-                    >
-                      Reject
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Full profile panel */}
+      <div className="gap-7 grid-rows-[1fr] hidden xl:grid overflow-y-scroll h-full">
+        <div className={`${screenContentWindowClass} divide-y`}>
+          {!selectedResident ? (
+            <p className="text-gray-400">Select a resident to see their details.</p>
           ) : (
-            <div className="sticky top-6 p-10 border-2 border-dashed border-gray-200 rounded-2xl text-center bg-white shadow-sm">
-              <p className="m-0 text-sm font-semibold text-gray-400">
-                Select a pending applicant from the list to display their full address and medical files.
-              </p>
+            <div className="flex flex-col gap-4 text-indigo-900">
+              <div className="flex flex-col gap-3">
+                <div className="flex flex-row items-center text-indigo-800 font-bold gap-3">
+                  <DynamicIcon name="file-user" strokeWidth={2.3} />
+                  <p>General Information</p>
+                </div>
+                <p className="text-gray-300">Resident ID: #{selectedResident.id}</p>
+                <p>
+                  <span className="font-semibold">Name: </span>
+                  <span>{name(selectedResident)}</span>
+                </p>
+                <p>
+                  <span className="font-semibold">Age: </span>
+                  <span>{selectedResident.age ?? "N/A"}</span>
+                </p>
+                <p>
+                  <span className="font-semibold">Sex: </span>
+                  <span>{selectedResident.gender || "N/A"}</span>
+                </p>
+                <p>
+                  <span className="font-semibold">Phone Number: </span>
+                  <span>{selectedResident.phone_number || "N/A"}</span>
+                </p>
+                <p>
+                  <span className="font-semibold">Address: </span>
+                  <span>{selectedResident.address_info?.current_address || "N/A"}</span>
+                </p>
+                <p>
+                  <span className="font-semibold">Permanent: </span>
+                  <span>
+                    {selectedResident.address_info?.has_permanent_address ? "Yes" : "No"}
+                  </span>
+                </p>
+
+                <div className="flex flex-row">
+                  <p className="font-semibold">Proof of Accommodation:</p>
+                  {proofUrl && (
+                    <button
+                      className="ml-auto"
+                      title="Click to enlarge"
+                      onClick={() => setIsLightboxOpen(true)}
+                    >
+                      <DynamicIcon name="maximize-2" className="p-1 cursor-pointer" strokeWidth={2.2} />
+                    </button>
+                  )}
+                </div>
+                <div className="w-full h-65 bg-indigo-50 border-1 border-indigo-200 rounded-lg p-3">
+                  {!proofPath ? (
+                    <p className="m-0 text-xs italic text-gray-400">No document submitted.</p>
+                  ) : loadingProof ? (
+                    <p className="m-0 text-xs text-gray-400">Loading document...</p>
+                  ) : proofUrl ? (
+                    <img
+                      src={proofUrl}
+                      alt="Proof of Accommodation"
+                      onClick={() => setIsLightboxOpen(true)}
+                      title="Click to enlarge"
+                      className="w-full h-full object-contain cursor-zoom-in"
+                    />
+                  ) : (
+                    <p className="m-0 text-xs text-red-500">Unable to load document.</p>
+                  )}
+                </div>
+              </div>
+
+              <hr className="my-4 border border-gray-100 rounded-full" />
+
+              <div className="flex flex-col gap-3">
+                <div className="flex flex-row items-center text-indigo-800 font-bold gap-3">
+                  <DynamicIcon name="activity" strokeWidth={2.3} />
+                  <p>Medical History</p>
+                </div>
+                <p>
+                  <span className="font-semibold">History declared: </span>
+                  <span>{selectedResident.medical_info?.has_history ? "Yes" : "None"}</span>
+                </p>
+                <div className="w-full bg-indigo-50 border border-indigo-200 rounded-lg p-3 px-8">
+                  <ul className="list-disc">
+                    <li>{selectedResident.medical_info?.medical_description || "None listed"}</li>
+                  </ul>
+                </div>
+                <p>
+                  <span className="font-semibold">Emergency Contact Person: </span>
+                  <span>{selectedResident.medical_info?.emergency_person || "N/A"}</span>
+                </p>
+                <p>
+                  <span className="font-semibold">Emergency Contact Phone: </span>
+                  <span>{selectedResident.medical_info?.emergency_contact_number || "N/A"}</span>
+                </p>
+              </div>
             </div>
           )}
-        </section>
+        </div>
+      </div>
 
-       {isLightboxOpen && proofUrl && (
+      {/* Lightbox */}
+      {isLightboxOpen && proofUrl && (
         <div
           onClick={() => setIsLightboxOpen(false)}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-3 sm:p-6 backdrop-blur-xs cursor-zoom-out"
@@ -360,9 +612,7 @@ export function RegisteredScreen() {
             />
           </div>
         </div>
-        )}
-      </div>
-    </main>
+      )}
+    </div>
   );
 }
-
