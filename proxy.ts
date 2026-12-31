@@ -66,6 +66,7 @@ export async function proxy(request: NextRequest) {
     '/unauthorized',
     '/pwa/resident/forgot-password',
     '/pwa/resident/reset-password',
+    '/pwa/resident/confirm'
   ]
 
   // Login pages (if already logged in, redirect away to dashboard)
