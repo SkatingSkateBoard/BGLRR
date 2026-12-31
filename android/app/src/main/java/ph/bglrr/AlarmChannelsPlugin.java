@@ -20,7 +20,7 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import org.json.JSONObject;
-
+import android.media.AudioManager;
 
 @CapacitorPlugin(name = "AlarmChannels")
 public class AlarmChannelsPlugin extends Plugin {
@@ -174,6 +174,34 @@ public class AlarmChannelsPlugin extends Plugin {
   public void openLocationSettings(PluginCall call) {
     try {
       Intent intent = new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS);
+      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+      getContext().startActivity(intent);
+      call.resolve();
+    } catch (Exception e) {
+      call.reject(e.getMessage());
+    }
+  }
+
+    // Reads the ringer switch: sound, vibrate or silent. Silent and vibrate mute notification sounds.
+  @PluginMethod
+  public void getRingerMode(PluginCall call) {
+    String mode = "sound";
+    AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+    if (am != null) {
+      int ringer = am.getRingerMode();
+      if (ringer == AudioManager.RINGER_MODE_SILENT) mode = "silent";
+      else if (ringer == AudioManager.RINGER_MODE_VIBRATE) mode = "vibrate";
+    }
+    JSObject result = new JSObject();
+    result.put("mode", mode);
+    call.resolve(result);
+  }
+
+  // Opens the phone's sound settings so the responder can switch the ringer back to sound.
+  @PluginMethod
+  public void openSoundSettings(PluginCall call) {
+    try {
+      Intent intent = new Intent(Settings.ACTION_SOUND_SETTINGS);
       intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
       getContext().startActivity(intent);
       call.resolve();

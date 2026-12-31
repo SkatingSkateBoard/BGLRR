@@ -27,6 +27,8 @@ export interface AlarmChannelsPlugin {
   openFullScreenSettings(): Promise<void>;
   canUseFullScreen(): Promise<{ allowed: boolean }>;
   getPermissions(): Promise<NativePermissions>;
+  getRingerMode(): Promise<{ mode: 'sound' | 'vibrate' | 'silent' }>;
+  openSoundSettings(): Promise<void>;
 }
 
 export const AlarmChannels = registerPlugin<AlarmChannelsPlugin>('AlarmChannels');

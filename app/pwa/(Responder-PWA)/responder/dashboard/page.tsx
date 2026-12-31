@@ -31,6 +31,7 @@ import NativePush from '@/components/responder-comps/native-push';
 import NativeGps from '@/components/responder-comps/native-gps';
 import ResponderSettings, { SOUND_KEY } from '@/components/responder-comps/responder-settings';
 import EmergencyPopup from '@/components/responder-comps/emergency-popup';
+import RingerWarning from '@/components/responder-comps/ring-warning';
 
 type Banner = { type: 'success' | 'error'; text: string } | null;
 type ResolveResult = { success: true } | { success: false; error: string };
@@ -364,6 +365,7 @@ export default function ResponderDashboardPage() {
         <NativePush />
         <IosLocationNotice />
         <EmergencyPopup />
+        <RingerWarning />
 
         {banner && (
           <div
