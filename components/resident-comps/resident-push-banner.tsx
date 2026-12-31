@@ -1,7 +1,7 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { Bell, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { useState, useEffect, useRef } from 'react';
+import { Bell, AlertTriangle } from 'lucide-react';
 import { savePushSubscription } from '@/app/actions/notify';
 
 type PushStatus = 'checking' | 'subscribed' | 'unsubscribed' | 'denied' | 'unsupported';
@@ -20,6 +20,7 @@ function urlBase64ToUint8Array(base64String: string) {
 export function ResidentPushBanner() {
   const [pushStatus, setPushStatus] = useState<PushStatus>('checking');
   const [subscribing, setSubscribing] = useState(false);
+  const autoAsked = useRef(false);
 
   useEffect(() => {
     if (
@@ -57,6 +58,14 @@ export function ResidentPushBanner() {
       })
       .catch(() => setPushStatus('unsubscribed'));
   }, []);
+
+  // Ask once on load while notifications are still undecided. The banner stays as the fallback.
+  useEffect(() => {
+    if (pushStatus === 'unsubscribed' && Notification.permission === 'default' && !autoAsked.current) {
+      autoAsked.current = true;
+      handleEnableNotifications();
+    }
+  }, [pushStatus]);
 
   async function handleEnableNotifications() {
     setSubscribing(true);
