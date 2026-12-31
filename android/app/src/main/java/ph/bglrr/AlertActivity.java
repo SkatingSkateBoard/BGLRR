@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.Window;
@@ -23,7 +24,7 @@ public class AlertActivity extends Activity {
     public static final String EXTRA_TITLE = "title";
     public static final String EXTRA_BODY = "body";
     public static final String EXTRA_NOTIFICATION_ID = "notificationId";
-    
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -32,6 +33,10 @@ public class AlertActivity extends Activity {
             WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
                 | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
         );
+        if (Build.VERSION.SDK_INT >= 31) {
+            // Softly blur whatever is behind the card. Older Android shows it unblurred.
+            window.setBackgroundBlurRadius(dp(30));
+        }
         render();
     }
 
@@ -44,12 +49,12 @@ public class AlertActivity extends Activity {
 
     private void render() {
         Intent intent = getIntent();
-        String title = textOr(intent, "title", "Emergency alert");
-        String category = textOr(intent, "category", "");
-        String body = textOr(intent, "body", "");
+        String title = textOr(intent, EXTRA_TITLE, "Emergency alert");
+        String body = textOr(intent, EXTRA_BODY, "");
 
+        // No dark layer: the screen behind the card shows through.
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.parseColor("#B3000000"));
+        root.setBackgroundColor(Color.TRANSPARENT);
         root.setPadding(dp(24), dp(24), dp(24), dp(24));
 
         LinearLayout card = new LinearLayout(this);
@@ -57,8 +62,9 @@ public class AlertActivity extends Activity {
         card.setPadding(dp(24), dp(24), dp(24), dp(20));
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Color.WHITE);
-        bg.setCornerRadius(dp(16));
+        bg.setCornerRadius(dp(18));
         card.setBackground(bg);
+        card.setElevation(dp(12));
 
         TextView heading = new TextView(this);
         heading.setText(title);
@@ -67,27 +73,15 @@ public class AlertActivity extends Activity {
         heading.setTextColor(Color.parseColor("#0F172A"));
         card.addView(heading);
 
-        if (!category.isEmpty()) {
-            TextView categoryView = new TextView(this);
-            categoryView.setText(category.toUpperCase(Locale.getDefault()));
-            categoryView.setTextSize(14);
-            categoryView.setTypeface(null, Typeface.BOLD);
-            categoryView.setTextColor(Color.parseColor("#B91C1C"));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            lp.topMargin = dp(12);
-            card.addView(categoryView, lp);
-        }
-
         if (!body.isEmpty()) {
             TextView bodyView = new TextView(this);
             bodyView.setText(body);
             bodyView.setTextSize(16);
             bodyView.setTextColor(Color.parseColor("#334155"));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            lp.topMargin = dp(12);
-            card.addView(bodyView, lp);
+            bodyLp.topMargin = dp(12);
+            card.addView(bodyView, bodyLp);
         }
 
         TextView received = new TextView(this);
@@ -106,16 +100,12 @@ public class AlertActivity extends Activity {
         ok.setTextSize(16);
         ok.setBackgroundColor(Color.parseColor("#B91C1C"));
         ok.setOnClickListener(v -> {
-            int notificationId = getIntent().getIntExtra("notificationId", -1);
+            // Close the alert and clear its notification. The app is not opened.
+            int notificationId = getIntent().getIntExtra(EXTRA_NOTIFICATION_ID, -1);
             if (notificationId != -1) {
                 NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
                 if (nm != null) nm.cancel(notificationId);
             }
-            Intent launch = new Intent(this, MainActivity.class);
-            launch.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK
-                | Intent.FLAG_ACTIVITY_CLEAR_TOP
-                | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-            startActivity(launch);
             finish();
         });
         LinearLayout.LayoutParams okLp = new LinearLayout.LayoutParams(
