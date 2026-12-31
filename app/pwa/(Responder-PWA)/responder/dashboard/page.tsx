@@ -343,7 +343,7 @@ export default function ResponderDashboardPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-100 pb-10 text-slate-900">
+       <div className="fixed inset-0 flex flex-col overflow-y-auto overscroll-contain bg-slate-100 text-slate-900">
       <header className="flex items-center justify-between bg-slate-900 px-5 pb-5 pt-6 text-white">
         <div>
           <p className="text-xs text-slate-400">Barangay Greater Lagro</p>

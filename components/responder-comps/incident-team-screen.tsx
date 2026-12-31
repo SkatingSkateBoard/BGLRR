@@ -128,7 +128,7 @@ export default function IncidentTeamScreen({ emergencyId }: { emergencyId: numbe
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-slate-100 text-slate-900">
+        <div className="fixed inset-0 flex flex-col overflow-y-auto overscroll-contain bg-slate-100 text-slate-900">
       <header className="bg-slate-900 px-5 pb-4 pt-6 text-white">
         <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-red-300">Team map</p>
         <h1 className="mt-0.5 text-xl font-extrabold">Emergency #{emergencyId}</h1>
