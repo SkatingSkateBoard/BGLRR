@@ -15,7 +15,7 @@ import { readLocationAndMic, geoFailure, mediaFailure, type Perm } from '@/lib/n
 import AlarmSettings from '@/components/responder-comps/alarm-settings';
 import DutyStatusCard from '@/components/responder-comps/duty-status-card';
 import FullScreenAlertRow from '@/components/responder-comps/full-screen-row';
-import RingerWarning from '@/components/responder-comps/ring-warning';
+import RingerSettingRow from '@/components/responder-comps/ringer-setting-row';
 type Message = { tone: 'ok' | 'bad'; text: string };
 
 type Props = {
@@ -355,7 +355,6 @@ export default function ResponderSettings({ open, onClose }: Props) {
         )}
 
         <DutyStatusCard />
-        <RingerWarning />
         <p className="mb-2 px-1 text-xs font-bold uppercase tracking-wider text-slate-400">Alerts</p>
         <div className="mb-5 overflow-hidden rounded-2xl bg-white shadow-sm">
           <SettingRow
@@ -384,6 +383,7 @@ export default function ResponderSettings({ open, onClose }: Props) {
             }
             onClick={toggleSound}
           />
+            <RingerSettingRow />
           <FullScreenAlertRow />
         </div>
         <div className="mb-5">
