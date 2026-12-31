@@ -18,7 +18,15 @@ export default function ResetPasswordPage() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
+  const [email, setEmail] = useState("");
 
+  useEffect(() => {
+    supabase.auth.getUser().then(({ data, error }) => {
+      setHasSession(!error && !!data.user);
+      setEmail(data.user?.email ?? "");
+      setChecking(false);
+    });
+  }, []);
   // The confirm route has already signed the user into a recovery session.
   useEffect(() => {
     supabase.auth.getUser().then(({ data, error }) => {
@@ -108,6 +116,7 @@ export default function ResetPasswordPage() {
               </p>
             ) : (
               <>
+                {email && <p className="text-sm text-gray-600">Resetting password: <span className="font-semibold">{email}</span></p>}
                 <label htmlFor="new-password" className="mb-2 block text-sm font-semibold text-blue-900">
                   New password
                 </label>
