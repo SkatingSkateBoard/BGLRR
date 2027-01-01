@@ -34,6 +34,10 @@ const WHEEL_COOLDOWN_MS = 400;
 const AUDIO_URL_TTL_SEC = 3600;
 
 // Filters and sorts the records for the list view.
+// A call is finished once it is resolved or cancelled. Live or unfinished calls stay out of History.
+const isFinished = (r: EmergencyResultRow) => Boolean(r.resolved_at || r.cancelled_at);
+
+// Filters and sorts the records for the list view.
 function applyFilterAndSort(
   records: EmergencyResultRow[],
   query: string,
@@ -43,6 +47,7 @@ function applyFilterAndSort(
   const q = query.trim().toLowerCase();
 
   const rows = records.filter((r) => {
+    if (!isFinished(r)) return false;
     if (tab === "Resolved" && (!r.resolved_at || isCancelled(r))) return false;
     if (tab === "Cancelled" && !isCancelled(r)) return false;
     if (!q) return true;

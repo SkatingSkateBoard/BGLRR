@@ -19,7 +19,7 @@ export async function POST(req: Request) {
   // 1. Standby emergencies.
   const { data: due, error } = await admin
     .from('tbl_emergency_req')
-    .select('id, category, resident_description, standby_notified_at')
+    .select('id, category, resident_description, standby_notified_at, location_label')
     .eq('status', 'on-standby')
     .is('responder_id', null)
     .lt('standby_notified_at', cutoff);
@@ -37,11 +37,19 @@ export async function POST(req: Request) {
       .maybeSingle();
     if (!claimed) continue;
 
+       const { data: result } = await admin
+      .from('tbl_emergency_result')
+      .select('operator_notes')
+      .eq('emergency_req_id', emergency.id)
+      .maybeSingle();
+
     await notifyResponders(
       {
         id: emergency.id,
         category: emergency.category ?? undefined,
         resident_description: emergency.resident_description ?? undefined,
+        location_label: emergency.location_label ?? undefined,
+        operator_notes: result?.operator_notes ?? undefined,
       },
       'all'
     );
