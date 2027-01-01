@@ -11,6 +11,7 @@ type EmergencyData = {
   id: number;
   status: string;
 } | null;
+import { notifyOperatorsOnce } from "@/lib/push/operator-alert";
 
 async function buildLiveKitSession(emergencyId: number, residentId: number) {
   const apiKey = process.env.LIVEKIT_API_KEY;

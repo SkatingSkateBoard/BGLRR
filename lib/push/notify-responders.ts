@@ -4,13 +4,10 @@
 import { createAdminClient } from '@/utils/supabase/server';
 import { channelForCategory } from '@/lib/push/channels';
 import { sendAlarm } from '@/lib/push/fcm';
+import { buildResponderAlert, type EmergencyMessageInput } from '@/lib/push/emergency-message';
 
 export async function notifyFcmResponders(
-  emergency: {
-    id: number | string;
-    category?: string;
-    resident_description?: string;
-  },
+  emergency: EmergencyMessageInput,
   allowed: Set<string> | null
 ) {
   try {
@@ -27,18 +24,15 @@ export async function notifyFcmResponders(
     );
     if (!targets.length) return { sent: 0 };
 
-    const channelId = channelForCategory(emergency.category);
-    const label = (emergency.category || 'emergency').toUpperCase();
+    const { title, body } = buildResponderAlert(emergency);
 
     const { sent, dead } = await sendAlarm(
       targets.map((r) => r.token as string),
       {
-        channelId,
+        channelId: channelForCategory(emergency.category ?? null),
         fullscreen: true,
-        title: `🚨 [${label}] Request #${emergency.id}`,
-        body: emergency.resident_description
-          ? `"${emergency.resident_description}" — Tap to claim now.`
-          : 'New emergency on standby — Tap to claim now.',
+        title,
+        body,
         data: {
           type: 'emergency',
           emergencyId: String(emergency.id),

@@ -12,7 +12,7 @@ import { HistoryPage } from "./History";
 import { BlotterScreen } from "./Blotter";
 import AnalyticsDashboard from "./Analytics";
 import { OperatorAlarm } from "./OperatorAlarm";
-
+import { OperatorPush } from "./OperatorPush";
 export function DashboardSideBar() {
   // CSS CLASSES
   const mainScreenClass = `
@@ -316,6 +316,7 @@ export function DashboardSideBar() {
         </div>
 
         <OperatorAlarm />
+        <OperatorPush />
 
         <div className={`${sideBarProfileClass} relative`}>
           {showProfileMenu && (

@@ -5,10 +5,14 @@ import { createAdminClient, createClient } from '@/utils/supabase/server';
 import { notifyFcmResponders } from '@/lib/push/notify-responders';
 import { notifyFcmAnnouncement } from '@/lib/push/notify-announcements';
 import { userIdsToAlert } from '@/lib/push/duty';
+import { buildResponderAlert } from '@/lib/push/emergency-message'; 
+
 export interface EmergencyReqInput {
   id: number | string;
   category?: string;
   resident_description?: string;
+  location_label?: string;
+  operator_notes?: string;
 }
 
 export interface AnnouncementInput {
@@ -59,16 +63,12 @@ export async function notifyResponders(
     (row) => allowed === null || (row.user_id != null && allowed.has(row.user_id as string))
   );
 
-  const categoryLabel = emergency.category
-    ? emergency.category.toUpperCase()
-    : 'EMERGENCY';
+  const { title, body } = buildResponderAlert(emergency);
 
   const payload = JSON.stringify({
     type: 'emergency',
-    title: `🚨 Standby [${categoryLabel}] — Request #${emergency.id}`,
-    body: emergency.resident_description
-      ? `"${emergency.resident_description}" — Tap to claim now.`
-      : 'New emergency on standby — Tap to claim now.',
+    title,
+    body,
     emergencyId: emergency.id,
     url: `/pwa/responder/dashboard`,
   });
@@ -153,7 +153,7 @@ export async function notifyResidents(announcement: AnnouncementInput) {
 // 3. Save responder or resident push subscription to Supabase
 export async function savePushSubscription(subData: {
   userId?: number | string | null;
-  role: 'responder' | 'resident';
+  role: 'responder' | 'resident' | 'operator';
   endpoint: string;
   p256dh: string;
   auth: string;

@@ -1,9 +1,12 @@
 import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/utils/supabase/server';
 import { notifyResponders } from '@/app/actions/notify';
+import { sendBackupAlert } from '@/lib/push/backup-alert';
 
-// Runs every minute from the scheduled job. While an emergency on standby is still
-// unclaimed, re-alerts every responder at most once a minute.
+// Runs every minute from the scheduled job.
+// 1. Unclaimed emergencies on standby: re-alert every responder at most once a minute.
+// 2. Open backup requests with no backup joined yet: re-alert every responder at most once a minute.
+// The lead does not count as a backup.
 export async function POST(req: Request) {
   const secret = req.headers.get('x-webhook-secret');
   if (!process.env.ESCALATE_WEBHOOK_SECRET || secret !== process.env.ESCALATE_WEBHOOK_SECRET) {
@@ -13,6 +16,7 @@ export async function POST(req: Request) {
   const admin = createAdminClient();
   const cutoff = new Date(Date.now() - 60_000).toISOString();
 
+  // 1. Standby emergencies.
   const { data: due, error } = await admin
     .from('tbl_emergency_req')
     .select('id, category, resident_description, standby_notified_at')
@@ -24,7 +28,6 @@ export async function POST(req: Request) {
 
   let repeated = 0;
   for (const emergency of due ?? []) {
-    // Only proceed if nobody else has already re-alerted this round.
     const { data: claimed } = await admin
       .from('tbl_emergency_req')
       .update({ standby_notified_at: new Date().toISOString() })
@@ -45,5 +48,43 @@ export async function POST(req: Request) {
     repeated++;
   }
 
-  return NextResponse.json({ repeated });
+  // 2. Backup requests that nobody has answered yet.
+  const { data: backupDue, error: backupErr } = await admin
+    .from('tbl_emergency_req')
+    .select('id, category, backup_note, backup_notified_at, responder_id')
+    .eq('status', 'resolving')
+    .not('backup_requested_at', 'is', null)
+    .lt('backup_notified_at', cutoff);
+
+  if (backupErr) return NextResponse.json({ error: backupErr.message }, { status: 500 });
+
+  let backupRepeated = 0;
+  for (const em of backupDue ?? []) {
+    // Count only responders other than the lead.
+    const { count } = await admin
+      .from('tbl_emergency_responders')
+      .select('id', { count: 'exact', head: true })
+      .eq('emergency_req_id', em.id)
+      .neq('responder_id', em.responder_id)
+      .in('status', ['en_route', 'on_scene']);
+    if ((count ?? 0) > 0) continue;
+
+    const { data: claimed } = await admin
+      .from('tbl_emergency_req')
+      .update({ backup_notified_at: new Date().toISOString() })
+      .eq('id', em.id)
+      .eq('backup_notified_at', em.backup_notified_at)
+      .select('id')
+      .maybeSingle();
+    if (!claimed) continue;
+
+    await sendBackupAlert({
+      id: em.id,
+      category: em.category ?? null,
+      note: em.backup_note ?? '',
+    });
+    backupRepeated++;
+  }
+
+  return NextResponse.json({ repeated, backupRepeated });
 }
