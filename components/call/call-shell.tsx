@@ -39,6 +39,7 @@ import {
 import { useLiveLocations, type LatLng, type Role } from '@/app/hooks/useLiveLocation';
 import TeamLocationShare, { type TeamSnapshot } from '@/components/responder-comps/team-location-share';
 import { freshBackupFixes } from '@/app/hooks/useIncidentTeam';
+import RequestBackup from '@/components/call/request-backup';
 
 // The map is client-only because Leaflet needs `window`.
 const CallMap = dynamic(() => import('@/components/call/call-map'), {
@@ -480,6 +481,8 @@ export default function CallShell({
                   otherInCall={otherInCall}
                   operatorInCall={operatorInCall}
                   showOperator={showOperator}
+                  emergencyId={emergencyId}
+                  canRequestBackup={role === 'responder'}
                 />
               )
             ) : (
@@ -687,12 +690,16 @@ function DefaultCallPanel({
   otherInCall,
   operatorInCall,
   showOperator,
+  emergencyId,
+  canRequestBackup,
 }: {
   t: Theme;
   role: Role;
   otherInCall: boolean;
   operatorInCall: boolean;
   showOperator: boolean;
+  emergencyId: number;
+  canRequestBackup: boolean;
 }) {
   const room = useRoomContext();
   const state = useConnectionState();
@@ -746,6 +753,12 @@ function DefaultCallPanel({
           End
         </button>
       </div>
+
+      {canRequestBackup && (
+        <div className="w-full max-w-xs">
+          <RequestBackup emergencyId={emergencyId} />
+        </div>
+      )}
 
       <p className={`max-w-xs text-xs ${t.muted}`}>
         Keep this screen open while you are on the call, so your location keeps sharing.
