@@ -481,8 +481,6 @@ export default function CallShell({
                   otherInCall={otherInCall}
                   operatorInCall={operatorInCall}
                   showOperator={showOperator}
-                  emergencyId={emergencyId}
-                  canRequestBackup={role === 'responder'}
                 />
               )
             ) : (
@@ -510,6 +508,9 @@ export default function CallShell({
               mine={mine}
               theirs={destination}
               notesSlot={notesSlot}
+              backupSlot={
+                role === 'responder' ? <RequestBackup emergencyId={emergencyId} /> : null
+              }
               canRoute={!!fetchRoute}
               hasRoute={routeState !== null}
               routeLine={remaining?.line ?? null}
@@ -690,16 +691,12 @@ function DefaultCallPanel({
   otherInCall,
   operatorInCall,
   showOperator,
-  emergencyId,
-  canRequestBackup,
 }: {
   t: Theme;
   role: Role;
   otherInCall: boolean;
   operatorInCall: boolean;
   showOperator: boolean;
-  emergencyId: number;
-  canRequestBackup: boolean;
 }) {
   const room = useRoomContext();
   const state = useConnectionState();
@@ -754,12 +751,6 @@ function DefaultCallPanel({
         </button>
       </div>
 
-      {canRequestBackup && (
-        <div className="w-full max-w-xs">
-          <RequestBackup emergencyId={emergencyId} />
-        </div>
-      )}
-
       <p className={`max-w-xs text-xs ${t.muted}`}>
         Keep this screen open while you are on the call, so your location keeps sharing.
       </p>
@@ -777,6 +768,7 @@ function MapPanel({
   mine,
   theirs,
   notesSlot,
+  backupSlot,
   canRoute,
   hasRoute,
   routeLine,
@@ -796,6 +788,7 @@ function MapPanel({
   mine: LatLng | null;
   theirs: LatLng | null;
   notesSlot?: ReactNode;
+  backupSlot?: ReactNode;
   canRoute: boolean;
   hasRoute: boolean;
   routeLine: [number, number][] | null;
@@ -876,6 +869,7 @@ function MapPanel({
         </div>
       )}
 
+      {backupSlot}
       {notesSlot}
     </div>
   );
