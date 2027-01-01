@@ -136,6 +136,14 @@ export async function createEmergencyRequest(
 
       console.log("Created emergency:", data);
       emergencyData = data;
+
+            // One push to operators for this new request. Not awaited, so the resident is not kept waiting.
+      notifyOperatorsOnce({
+        id: data.id,
+        category,
+        resident_description: description,
+        location_label: locationLabel,
+      }).catch((err) => console.error("Operator push failed:", err));
     }
 
     if (!emergencyData) {

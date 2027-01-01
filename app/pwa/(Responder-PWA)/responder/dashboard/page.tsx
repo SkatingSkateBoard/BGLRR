@@ -23,6 +23,7 @@ import {
 } from '@/app/actions/responder';
 import { channelForCategory, soundForChannel } from '@/lib/push/channels';
 import NotesPanel from '@/components/call/notes-panel';
+import StepBackDialog from '@/components/responder-comps/step-back-dialog';
 import ResponderLocationShare from '@/components/responder-comps/responder-location';
 import TeamLocationShare, { type TeamSnapshot } from '@/components/responder-comps/team-location-share';
 import { haversineMeters } from '@/lib/haverSine';
@@ -297,8 +298,8 @@ export default function ResponderDashboardPage() {
     setBusyId(null);
   };
 
+  // The confirmation is handled by StepBackDialog, so this only runs after the user confirms.
   const handleAbort = async (id: number) => {
-    if (!window.confirm('Step back from this emergency?')) return;
     setBusyId(id);
     setBanner(null);
     const res = await abortAssignment(id);
@@ -343,7 +344,7 @@ export default function ResponderDashboardPage() {
   }
 
   return (
-       <div className="fixed inset-0 flex flex-col overflow-y-auto overscroll-contain bg-slate-100 text-slate-900">
+    <div className="fixed inset-0 flex flex-col overflow-y-auto overscroll-contain bg-slate-100 text-slate-900">
       <header className="flex items-center justify-between bg-slate-900 px-5 pb-5 pt-6 text-white">
         <div>
           <p className="text-xs text-slate-400">Barangay Greater Lagro</p>
@@ -510,6 +511,7 @@ function CurrentIncident({
   const lng = emergency.current_longitude;
   const hasPin = lat != null && lng != null;
   const [team, setTeam] = useState<TeamSnapshot>({ me: null, positions: {} });
+  const [confirmingStepBack, setConfirmingStepBack] = useState(false);
 
   return (
     <>
@@ -609,14 +611,25 @@ function CurrentIncident({
             <NotesPanel key={emergency.id} emergencyId={emergency.id} onResolve={onResolve} />
           </>
         ) : (
-          <button
-            type="button"
-            onClick={() => onAbort(emergency.id)}
-            disabled={busy}
-            className="w-full rounded-2xl border border-red-200 py-3 text-sm font-bold text-red-700 disabled:opacity-50"
-          >
-            {busy ? 'Stepping back…' : 'Step back'}
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={() => setConfirmingStepBack(true)}
+              disabled={busy}
+              className="w-full rounded-2xl border border-red-200 py-3 text-sm font-bold text-red-700 disabled:opacity-50"
+            >
+              {busy ? 'Stepping back…' : 'Step back'}
+            </button>
+            <StepBackDialog
+              open={confirmingStepBack}
+              busy={busy}
+              onCancel={() => setConfirmingStepBack(false)}
+              onConfirm={() => {
+                setConfirmingStepBack(false);
+                onAbort(emergency.id);
+              }}
+            />
+          </>
         )}
       </section>
     </>
