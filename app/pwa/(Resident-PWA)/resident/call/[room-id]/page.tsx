@@ -7,6 +7,8 @@ import { getActiveEmergencyCall } from "@/app/actions/resident";
 import CallShell from "@/components/call/call-shell";
 import type { LatLng } from "@/app/hooks/useLiveLocation";
 import ResidentStyleCallPanel from "@/components/call/resident-style-call-panel";
+import { usePreviewMode } from "@/lib/usePreviewMode";
+import { useSearchParams } from "next/navigation";
 
 import styles from "./page.module.css";
 
@@ -34,6 +36,9 @@ function Fallback({ children }: { children: ReactNode }) {
 
 export default function CallPage({ params }: PageProps) {
   const { "room-id": roomId } = use(params);
+  const searchParams = useSearchParams();
+  const previewMode = usePreviewMode();
+  const previewCategory = searchParams.get("category");
   const [supabase] = useState(() => createClient());
   const serverUrl = process.env.NEXT_PUBLIC_LIVEKIT_URL || "ws://localhost:7880";
   const emergencyId = Number(roomId.replace("emergency-", ""));
@@ -41,6 +46,7 @@ export default function CallPage({ params }: PageProps) {
 
   const [ended, setEnded] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
+  const [category, setCategory] = useState<string | null>(previewCategory);
   const [autoJoin, setAutoJoin] = useState(false);
   const latestFixRef = useRef<LatLng | null>(null);
 
@@ -69,11 +75,12 @@ export default function CallPage({ params }: PageProps) {
     if (Number.isNaN(emergencyId)) return;
     supabase
       .from("tbl_emergency_req")
-      .select("status")
+      .select("status, category")
       .eq("id", emergencyId)
       .maybeSingle()
       .then(({ data }) => {
         if (data?.status) setStatus(data.status);
+        if (data?.category) setCategory(data.category);
       });
   }, [supabase, emergencyId]);
 
@@ -144,6 +151,8 @@ export default function CallPage({ params }: PageProps) {
         roomKey={roomId}
         supabase={supabase}
         fetchToken={fetchSession}
+        preview={previewMode}
+        category={category}
         autoJoin={autoJoin}
         onJoined={() => {
           try {
@@ -152,7 +161,7 @@ export default function CallPage({ params }: PageProps) {
         }}
         onMyFix={handleFix}
         status={status}
-        callPanel={<ResidentStyleCallPanel roomId={roomId} role="resident" />}
+        callPanel={<ResidentStyleCallPanel roomId={roomId} role="resident" category={category} />}
       />
     </main>
   );

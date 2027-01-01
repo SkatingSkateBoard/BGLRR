@@ -2,6 +2,14 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { createServerClient } from '@supabase/ssr'
 
 export async function proxy(request: NextRequest) {
+  if (
+    process.env.NODE_ENV !== 'production' &&
+    (request.cookies.get('bglrr_preview')?.value === '1' ||
+      request.nextUrl.searchParams.get('preview') === '1')
+  ) {
+    return NextResponse.next()
+  }
+
   let response = NextResponse.next({
     request: {
       headers: request.headers,
@@ -58,6 +66,7 @@ export async function proxy(request: NextRequest) {
 
   // Public paths (accessible without logging in)
   const publicPaths = [
+    '/preview',
     '/pwa/resident/login',
     '/pwa/resident/signup',
     '/pwa/resident/otp',
@@ -123,5 +132,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/', '/pwa', '/pwa/:path*', '/operator/:path*', '/admin/:path*'],
+  matcher: ['/', '/preview', '/pwa', '/pwa/:path*', '/operator/:path*', '/admin/:path*'],
 }

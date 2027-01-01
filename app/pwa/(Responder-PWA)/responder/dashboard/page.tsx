@@ -46,7 +46,7 @@ function timeAgo(iso: string) {
   if (hrs < 24) return `${hrs}h ago`;
   return new Date(iso).toLocaleString('en-PH');
 }
-
+//-----------------------------UI-----------------------------
 const STATUS_STYLES: Record<PushStatus, string> = {
   checking: 'bg-linear-to-b from-white to-slate-200 text-slate-600 ring-slate-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),inset_0_-1px_0_rgba(15,23,42,0.12)]',
   subscribed: 'bg-linear-to-b from-emerald-50 to-emerald-200 text-emerald-800 ring-emerald-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),inset_0_-1px_0_rgba(6,78,59,0.12)]',
@@ -450,7 +450,7 @@ export default function ResponderDashboardPage() {
   );
 }
 
-/* ----------------------------- Active assignment ---------------------------- */
+/* ----------------------------- Active Emergency Assignments ---------------------------- */
 
 function ActiveAssignment({
   emergency,

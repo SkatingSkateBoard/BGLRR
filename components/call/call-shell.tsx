@@ -19,6 +19,8 @@ import {
   useRoomContext,
 } from '@livekit/components-react';
 import { ConnectionState } from 'livekit-client';
+import { Track } from 'livekit-client';
+import { useKrispNoiseFilter } from '@livekit/components-react/krisp';
 import {
   CheckCircle2,
   Headset,
@@ -37,12 +39,13 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useLiveLocations, type LatLng, type Role } from '@/app/hooks/useLiveLocation';
+import { getEmergencyTheme } from '@/lib/emergency-theme';
 
 // The map is client-only because Leaflet needs `window`.
 const CallMap = dynamic(() => import('@/components/call/call-map'), {
   ssr: false,
   loading: () => (
-    <div className="flex h-72 w-full items-center justify-center rounded-2xl bg-slate-800 text-xs text-slate-400">
+    <div className="flex h-[55dvh] min-h-72 w-full items-center justify-center rounded-3xl bg-slate-200 text-sm text-slate-600">
       Loading map…
     </div>
   ),
@@ -83,33 +86,33 @@ export function useCallPresence(): CallPresence {
 // Resident and responder call screens use the same light visual theme.
 const THEMES = {
   resident: {
-    shell: 'flex h-dvh flex-col bg-white text-[#0a0a0a]',
+    shell: 'flex h-dvh flex-col bg-[#eaf0f7] text-[#202733]',
     eyebrow: 'text-[#b52626]',
     pill: 'border-[#cf6a0c]/40 bg-[#fff1e0] text-[#b35708]',
-    tabOn: 'bg-[#111] text-white',
-    tabOff: 'bg-zinc-100 text-zinc-600',
-    surface: 'rounded-[26px] border border-zinc-200 bg-zinc-50',
-    muted: 'text-zinc-500',
+    tabOn: 'bg-[#147d78] text-white shadow-md',
+    tabOff: 'bg-white text-[#52606f]',
+    surface: 'rounded-3xl bg-white shadow-lg shadow-slate-900/10',
+    muted: 'text-[#566477]',
     iconBox: 'bg-[#14a186]/10 text-[#0d8369]',
     chipOn: 'border-[#14a186]/40 bg-[#14a186]/10 text-[#0d8369]',
-    chipOff: 'border-zinc-200 bg-white text-zinc-400',
-    primary: 'bg-[#111] text-white hover:bg-black',
+    chipOff: 'border-zinc-300 bg-white text-zinc-600',
+    primary: 'bg-[#0f6b66] text-white shadow-lg shadow-teal-900/25 hover:bg-[#0b5551] active:scale-[0.98]',
     error: 'text-[#b42318]',
     notice: 'text-[#0d8369]',
     warn: 'text-[#b35708]',
   },
   responder: {
-    shell: 'flex h-dvh flex-col bg-white text-[#0a0a0a]',
+    shell: 'flex h-dvh flex-col bg-[#eaf0f7] text-[#202733]',
     eyebrow: 'text-[#b52626]',
     pill: 'border-[#cf6a0c]/40 bg-[#fff1e0] text-[#b35708]',
-    tabOn: 'bg-[#111] text-white',
-    tabOff: 'bg-zinc-100 text-zinc-600',
-    surface: 'rounded-[26px] border border-zinc-200 bg-zinc-50',
-    muted: 'text-zinc-500',
+    tabOn: 'bg-[#147d78] text-white shadow-md',
+    tabOff: 'bg-white text-[#52606f]',
+    surface: 'rounded-3xl bg-white shadow-lg shadow-slate-900/10',
+    muted: 'text-[#566477]',
     iconBox: 'bg-[#14a186]/10 text-[#0d8369]',
     chipOn: 'border-[#14a186]/40 bg-[#14a186]/10 text-[#0d8369]',
-    chipOff: 'border-zinc-200 bg-white text-zinc-400',
-    primary: 'bg-[#111] text-white hover:bg-black',
+    chipOff: 'border-zinc-300 bg-white text-zinc-600',
+    primary: 'bg-[#0f6b66] text-white shadow-lg shadow-teal-900/25 hover:bg-[#0b5551] active:scale-[0.98]',
     error: 'text-[#b42318]',
     notice: 'text-[#0d8369]',
     warn: 'text-[#b35708]',
@@ -148,6 +151,8 @@ type Props = {
   roomKey: string; // must match the operator's room id, e.g. "emergency-42"
   supabase: SupabaseClient;
   fetchToken: () => Promise<TokenResult>; // called on Join and Rejoin, never on page open
+  preview?: boolean;
+  category?: string | null;
   autoJoin?: boolean;
   onJoined?: () => void;
   onMyFix?: (fix: LatLng) => void;
@@ -161,7 +166,7 @@ type Props = {
 
 function StatusPill({ status, t }: { status: string; t: Theme }) {
   return (
-    <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${t.pill}`}>
+    <span className={`rounded-full border px-3 py-1 text-xs font-bold uppercase tracking-wider ${t.pill}`}>
       {STATUS_LABEL[status] ?? status}
     </span>
   );
@@ -191,6 +196,8 @@ export default function CallShell({
   roomKey,
   supabase,
   fetchToken,
+  preview = false,
+  category,
   autoJoin = false,
   onJoined,
   onMyFix,
@@ -202,13 +209,21 @@ export default function CallShell({
   status = null,
 }: Props) {
   const t: Theme = THEMES[role === 'resident' ? 'resident' : 'responder'];
+  const emergencyTheme = getEmergencyTheme(category);
 
   const [token, setToken] = useState<string | null>(null);
   const [serverUrl, setServerUrl] = useState<string | null>(null);
-  const [joined, setJoined] = useState(false);
+  const [joined, setJoined] = useState(preview);
   const [everJoined, setEverJoined] = useState(false);
   const [joining, setJoining] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (preview) {
+      setEverJoined(true);
+      setJoined(true);
+    }
+  }, [preview]);
 
   const [panel, setPanel] = useState<0 | 1>(0);
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -415,9 +430,10 @@ export default function CallShell({
       <LiveKitRoom
         token={token ?? ''}
         serverUrl={serverUrl ?? ''}
-        connect={joined}
+        connect={joined && !preview}
         audio
         video={false}
+        style={{ background: emergencyTheme.light }}
         onDisconnected={() => {
           setJoined(false);
           setToken(null);
@@ -427,32 +443,23 @@ export default function CallShell({
         <PresenceTracker channel={presenceChannel} role={role} />
         <RoomAudioRenderer />
 
-        <nav className="flex items-center justify-between px-5 pb-2 pt-6">
+        <header className="flex flex-wrap items-center justify-between gap-2 px-5 pb-2 pt-6">
           <div className="flex flex-wrap items-center gap-2">
-            <p className={`text-[10px] font-bold uppercase tracking-[0.14em] ${t.eyebrow}`}>
+            <p className={`text-sm font-bold uppercase tracking-wider ${t.eyebrow}`}>
               Emergency #{emergencyId}
             </p>
             {status && <StatusPill status={status} t={t} />}
           </div>
-          <div className="flex gap-2">
-            <TabButton active={panel === 0} onClick={() => goTo(0)} t={t}>
-              <Phone className="h-3.5 w-3.5" />
-              Call
-            </TabButton>
-            <TabButton active={panel === 1} onClick={() => goTo(1)} t={t}>
-              <MapIcon className="h-3.5 w-3.5" />
-              Map
-            </TabButton>
-          </div>
-        </nav>
+          <CallHeaderMetadata roomId={roomKey} />
+        </header>
 
         <div
           ref={scrollerRef}
           onScroll={onScroll}
-          className="flex flex-1 snap-x snap-mandatory overflow-x-auto overflow-y-hidden"
+          className="flex min-h-0 flex-1 snap-x snap-mandatory overflow-x-auto overflow-y-hidden"
         >
           <section className="w-full shrink-0 snap-start overflow-y-auto">
-            {joined ? (
+            {preview || joined ? (
               callPanel ?? (
                 <DefaultCallPanel
                   t={t}
@@ -502,6 +509,17 @@ export default function CallShell({
             />
           </section>
         </div>
+
+        <nav className="flex gap-3 px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3">
+          <TabButton active={panel === 0} onClick={() => goTo(0)} t={t}>
+            <Phone className="h-5 w-5" />
+            Call
+          </TabButton>
+          <TabButton active={panel === 1} onClick={() => goTo(1)} t={t}>
+            <MapIcon className="h-5 w-5" />
+            Map
+          </TabButton>
+        </nav>
       </LiveKitRoom>
     </CallPresenceContext.Provider>
   );
@@ -511,6 +529,34 @@ export default function CallShell({
  * Announces this device on the presence channel only while it is actually
  * connected to the LiveKit room. Leaving or dropping removes it automatically.
  */
+function CallHeaderMetadata({ roomId }: { roomId: string }) {
+  const { localParticipant } = useLocalParticipant();
+  const micTrack = localParticipant?.getTrackPublication(Track.Source.Microphone);
+  const { isNoiseFilterEnabled, setNoiseFilterEnabled, isNoiseFilterPending } =
+    useKrispNoiseFilter();
+
+  useEffect(() => {
+    if (micTrack && !isNoiseFilterEnabled && !isNoiseFilterPending) {
+      setNoiseFilterEnabled(true).catch((error) => {
+        console.warn("Krisp failed to load:", error);
+      });
+    }
+  }, [micTrack, isNoiseFilterEnabled, isNoiseFilterPending, setNoiseFilterEnabled]);
+
+  return (
+    <div className="flex flex-col items-end text-right">
+      <span className="text-[11px] font-bold text-[#0f6b66]">Line ID: {roomId}</span>
+      <span className="text-[10px] text-slate-500">
+        {isNoiseFilterEnabled
+          ? "Noise filter on"
+          : isNoiseFilterPending
+          ? "Starting noise filter..."
+          : "Noise filter off"}
+      </span>
+    </div>
+  );
+}
+
 function PresenceTracker({ channel, role }: { channel: RealtimeChannel | null; role: Role }) {
   const state = useConnectionState();
 
@@ -540,7 +586,7 @@ function TabButton({
     <button
       onClick={onClick}
       aria-pressed={active}
-      className={`flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-bold transition ${
+      className={`flex min-h-14 flex-1 items-center justify-center gap-2 rounded-2xl text-base font-bold transition ${
         active ? t.tabOn : t.tabOff
       }`}
     >
@@ -617,17 +663,17 @@ function JoinView({
 
   return (
     <div className="flex min-h-full flex-col items-center justify-center gap-5 px-6 py-10 text-center">
-      <div className={`flex h-16 w-16 items-center justify-center rounded-2xl ${t.iconBox}`}>
-        <StatusIcon className="h-8 w-8" />
+      <div className={`flex h-28 w-28 items-center justify-center rounded-full ring-8 ring-white ${t.iconBox}`}>
+        <StatusIcon className="h-14 w-14" />
       </div>
 
       <p className={`text-xs font-bold uppercase tracking-widest ${t.eyebrow}`}>
         {status ? (STATUS_LABEL[status] ?? status) : everJoined ? 'Disconnected' : 'Not connected'}
       </p>
-      <h2 className="text-xl font-bold">{heading}</h2>
-      <p className={`max-w-xs text-sm ${t.muted}`}>{message}</p>
+      <h2 className="text-3xl font-extrabold tracking-tight">{heading}</h2>
+      <p className={`max-w-xs text-base leading-relaxed ${t.muted}`}>{message}</p>
 
-      <div className="flex flex-wrap justify-center gap-2 text-xs">
+      <div className="flex flex-wrap justify-center gap-2 text-sm">
         <Chip
           t={t}
           ok={otherInCall}
@@ -649,13 +695,13 @@ function JoinView({
         <button
           onClick={onJoin}
           disabled={joining}
-          className={`flex w-full max-w-xs items-center justify-center gap-2 rounded-2xl px-4 py-3.5 text-sm font-bold disabled:opacity-60 ${t.primary}`}
+          className={`flex min-h-16 w-full max-w-xs items-center justify-center gap-2 rounded-full px-4 text-lg font-bold disabled:opacity-60 ${t.primary}`}
         >
           {joining ? <Loader2 className="h-4 w-4 animate-spin" /> : <Phone className="h-4 w-4" />}
           {joining ? 'Connecting…' : everJoined ? 'Rejoin call' : 'Join call'}
         </button>
       )}
-      {joinError && <p className={`text-xs ${t.error}`}>{joinError}</p>}
+      {joinError && <p role="alert" className={`text-sm ${t.error}`}>{joinError}</p>}
     </div>
   );
 }
@@ -689,7 +735,7 @@ function DefaultCallPanel({
       </div>
       <h2 className="text-xl font-bold">{connected ? 'Connected' : 'Connecting…'}</h2>
 
-      <div className="flex flex-wrap justify-center gap-2 text-xs">
+      <div className="flex flex-wrap justify-center gap-2 text-sm">
         <Chip
           t={t}
           ok={otherInCall}
@@ -710,7 +756,7 @@ function DefaultCallPanel({
         <button
           onClick={() => localParticipant.setMicrophoneEnabled(!micOn)}
           aria-pressed={!micOn}
-          className={`flex h-16 w-16 flex-col items-center justify-center gap-0.5 rounded-full text-[10px] font-bold ${
+          className={`flex h-20 w-20 flex-col items-center justify-center gap-1 rounded-full text-xs font-bold ${
             micOn ? t.tabOff : t.tabOn
           }`}
         >
@@ -719,7 +765,7 @@ function DefaultCallPanel({
         </button>
         <button
           onClick={() => room.disconnect()}
-          className="flex h-16 w-16 flex-col items-center justify-center gap-0.5 rounded-full bg-red-600 text-[10px] font-bold text-white"
+          className="flex h-20 w-20 flex-col items-center justify-center gap-1 rounded-full bg-red-700 text-xs font-bold text-white"
         >
           <PhoneOff className="h-5 w-5" />
           End
@@ -779,7 +825,7 @@ function MapPanel({
 
   return (
     <div className="flex flex-col gap-4 p-4">
-      <div className="overflow-hidden rounded-2xl">
+      <div className="overflow-hidden rounded-3xl shadow-lg shadow-slate-900/10">
         <CallMap resident={resident} responder={responder} route={routeLine} routeKey={routeKey} />
       </div>
 
@@ -796,7 +842,7 @@ function MapPanel({
             <button
               onClick={onRoute}
               disabled={routing}
-              className={`flex flex-1 items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-bold disabled:opacity-60 ${t.primary}`}
+              className={`flex flex-1 items-center justify-center gap-2 min-h-14 rounded-2xl text-base font-bold disabled:opacity-60 ${t.primary}`}
             >
               <Navigation className="h-4 w-4" />
               {routing ? 'Calculating…' : hasRoute ? 'Recalculate route' : 'Route to Resident'}
@@ -804,7 +850,7 @@ function MapPanel({
             {hasRoute && (
               <button
                 onClick={onClear}
-                className={`rounded-xl border px-3 text-xs font-bold ${
+                className={`rounded-2xl border px-5 text-sm font-bold ${
                   t.tabOff
                 } border-transparent`}
               >
@@ -817,7 +863,7 @@ function MapPanel({
             <p className={`text-xs ${t.notice}`}>You've reached the location. Route cleared.</p>
           )}
           {hasRoute && remainingM !== null && (
-            <p className="text-xs font-semibold">{formatDistance(remainingM)} remaining</p>
+            <p className="text-center text-2xl font-extrabold">{formatDistance(remainingM)} remaining</p>
           )}
           {destMoved && (
             <p className={`text-[11px] ${t.warn}`}>

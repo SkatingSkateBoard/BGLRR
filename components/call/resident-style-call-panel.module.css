@@ -1,67 +1,103 @@
 .page {
-  color: #2f3a49;
-  background:
-    radial-gradient(ellipse at top, rgb(255 255 255 / 72%), transparent 48%),
-    #eaf0f7;
+  color: #202733;
+  background: #eaf0f7;
 }
 
-.callDisc {
-  border: 1px solid #b7c3d1;
-  color: #28724f;
-  background: linear-gradient(145deg, #f8faff, #d5deeb);
-  box-shadow:
-    9px 10px 20px rgba(31, 47, 70, 0.16),
-    -5px -5px 13px rgba(255, 255, 255, 0.9),
-    inset 1px 1px 0 rgba(255, 255, 255, 0.82);
+.hero {
+  border-radius: 2rem;
+  color: #fff;
+  box-shadow: 0 16px 34px rgba(31, 47, 70, 0.22);
+  transition: background 0.4s;
 }
 
 .connected {
-  border-color: #4d9a76;
-  color: #28724f;
+  background: linear-gradient(160deg, #137a5c, #0a4f46);
 }
 
 .waiting {
-  border-color: #c19a4e;
-  color: #8c6923;
+  background: linear-gradient(160deg, #96600a, #6b3d06);
+}
+
+.callDisc {
+  background: rgba(255, 255, 255, 0.16);
+  box-shadow: 0 0 0 12px rgba(255, 255, 255, 0.08);
+}
+
+.waiting .callDisc {
+  animation: pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  50% { box-shadow: 0 0 0 24px rgba(255, 255, 255, 0.04); }
 }
 
 .title {
-  color: #202733;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
 }
 
-.lineId {
-  color: #147d78;
-}
-
-.description,
-.muted {
-  color: #657386;
+.description {
+  line-height: 1.5;
 }
 
 .timer {
-  color: #202733;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.info {
+  border-radius: 1rem;
+  background: #fff;
+}
+
+.lineId {
+  color: #0f6b66;
+  font-weight: 700;
+}
+
+.muted {
+  color: #566477;
 }
 
 .controlButton,
 .disconnect {
-  border: 1px solid #b7c3d1;
-  color: #147d78;
-  background: linear-gradient(145deg, #f9fbff, #d3ddeb);
-  box-shadow:
-    5px 6px 12px rgba(31, 47, 70, 0.16),
-    -3px -3px 9px rgba(255, 255, 255, 0.9),
-    inset 1px 1px 0 rgba(255, 255, 255, 0.78);
+  min-height: 4.5rem;
+  border-radius: 1.5rem;
+  cursor: pointer;
+  box-shadow: 0 8px 18px rgba(31, 47, 70, 0.16);
+  transition: transform 0.12s;
+}
+
+.controlButton {
+  color: #202733;
+  background: #fff;
+}
+
+.mutedOn {
+  color: #fff;
+  background: #202733;
+}
+
+.disconnect {
+  color: #fff;
+  background: #b4232f;
 }
 
 .controlButton:active,
 .disconnect:active {
-  box-shadow:
-    inset 4px 4px 8px rgba(31, 47, 70, 0.16),
-    inset -2px -2px 5px rgba(255, 255, 255, 0.8);
+  transform: scale(0.96);
 }
 
-.disconnect {
-  border-color: #a42e37;
-  color: white;
-  background: linear-gradient(145deg, #eb8085, #b4232f);
+.controlButton:focus-visible,
+.disconnect:focus-visible {
+  outline: 3px solid #0f6b66;
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .waiting .callDisc { animation: none; }
+  .hero,
+  .controlButton,
+  .disconnect { transition: none; }
 }

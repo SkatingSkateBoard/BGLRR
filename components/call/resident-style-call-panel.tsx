@@ -8,17 +8,20 @@ import {
 } from "@livekit/components-react";
 import { useKrispNoiseFilter } from "@livekit/components-react/krisp";
 import { Track } from "livekit-client";
-import { PhoneOff } from "lucide-react";
+import { Headset, Mic, MicOff, PhoneOff } from "lucide-react";
+import { getEmergencyTheme } from "@/lib/emergency-theme";
 
 import styles from "./resident-style-call-panel.module.css";
 
 type Props = {
   roomId: string;
   role: "resident" | "responder";
+  category?: string | null;
 };
 
-export default function ResidentStyleCallPanel({ roomId, role }: Props) {
+export default function ResidentStyleCallPanel({ roomId, role, category }: Props) {
   const room = useRoomContext();
+  const theme = getEmergencyTheme(category);
   const participants = useParticipants();
   const { localParticipant } = useLocalParticipant();
   const [time, setTime] = useState(0);
@@ -88,85 +91,40 @@ export default function ResidentStyleCallPanel({ roomId, role }: Props) {
   const micOn = localParticipant.isMicrophoneEnabled;
 
   return (
-    <div className={`${styles.page} flex min-h-full flex-col items-center px-6 py-10 text-center`}>
-      <div className="flex flex-1 flex-col items-center justify-center">
-        <div className="relative mb-8 flex items-center justify-center">
-          {active && (
-            <div className="absolute inset-0 h-40 w-40 animate-ping rounded-full bg-emerald-500/10" />
-          )}
-          <div
-            className={`${styles.callDisc} flex h-36 w-36 items-center justify-center rounded-full border transition-colors duration-500 ${
-              active ? styles.connected : styles.waiting
-            }`}
-          >
-            <svg
-              width="64"
-              height="64"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              className={active ? "text-emerald-400" : "animate-pulse text-amber-400"}
-            >
-              <path d="M3 14c0-4.97 4.03-9 9-9s9 4.03 9 9" strokeLinecap="round" strokeLinejoin="round" />
-              <rect x="2" y="13" width="4" height="6" rx="1" fill="currentColor" />
-              <rect x="18" y="13" width="4" height="6" rx="1" fill="currentColor" />
-            </svg>
-          </div>
+    <div
+      className={`${styles.page} relative flex min-h-full flex-col gap-4 px-4 py-4 text-center`}
+      style={{ background: theme.light }}
+    >
+      {/* Big status card: category color = waiting/connected */}
+      <div
+        className={`${styles.hero} ${active ? styles.connected : styles.waiting} flex flex-1 flex-col items-center justify-center gap-4 px-5 py-8`}
+        style={{ background: active ? theme.gradient : theme.waitingGradient }}
+      >
+        <div className={`${styles.callDisc} flex h-28 w-28 shrink-0 items-center justify-center rounded-full`}>
+          <Headset className="h-14 w-14" aria-hidden="true" />
         </div>
-
-        <h1 className={`${styles.title} text-2xl font-bold tracking-tight transition-all duration-300`}>
+        <h1 className={`${styles.title} text-3xl`} aria-live="polite">
           {headline}
         </h1>
-        <p className={`${styles.lineId} mt-1 font-mono text-sm uppercase tracking-widest`}>
-          Line ID: {roomId}
-        </p>
-        <p className={`${styles.description} mt-4 min-h-10 max-w-xs text-sm leading-relaxed`}>
-          {description}
-        </p>
-        <div className={`${styles.timer} mt-6 font-mono text-xl font-semibold tracking-wider`}>
-          {formatTime(time)}
-        </div>
-
-        <div className="mt-6 flex items-center justify-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium tracking-wide">
-          {isNoiseFilterEnabled ? (
-            <>
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
-              <span className="font-mono uppercase text-emerald-400">Krisp Processing Active</span>
-            </>
-          ) : isNoiseFilterPending ? (
-            <>
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-400" />
-              <span className="font-mono uppercase text-amber-400">Initializing Krisp...</span>
-            </>
-          ) : (
-            <>
-              <span className="h-1.5 w-1.5 rounded-full bg-zinc-400" />
-              <span className="font-mono uppercase text-zinc-500">Krisp Offline</span>
-            </>
-          )}
-        </div>
+        <p className={`${styles.description} max-w-xs text-base`}>{description}</p>
+        <div className={`${styles.timer} font-mono text-5xl`}>{formatTime(time)}</div>
       </div>
 
-      <div className="mt-10 flex w-full items-center justify-center gap-10">
+      <div className="flex w-full gap-3">
         <button
           onClick={() => localParticipant.setMicrophoneEnabled(!micOn)}
           aria-pressed={!micOn}
-          className={`${styles.controlButton} flex h-16 w-16 items-center justify-center rounded-full border text-xs font-bold transition-all ${
-            micOn
-              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-600"
-              : "border-zinc-700 bg-zinc-800 text-zinc-400"
-          }`}
+          className={`${styles.controlButton} ${micOn ? "" : styles.mutedOn} flex flex-1 items-center justify-center gap-2 text-lg font-bold`}
         >
+          {micOn ? <Mic className="h-6 w-6" aria-hidden="true" /> : <MicOff className="h-6 w-6" aria-hidden="true" />}
           {micOn ? "Mute" : "Unmute"}
         </button>
         <button
           onClick={() => room.disconnect()}
-          aria-label="End call"
-          className={`${styles.disconnect} flex h-16 w-16 flex-col items-center justify-center gap-1 rounded-full border text-xs font-bold text-white transition-all hover:scale-105 active:scale-95`}
+          className={`${styles.disconnect} flex flex-1 items-center justify-center gap-2 text-lg font-bold`}
         >
-          <PhoneOff className="h-5 w-5" aria-hidden="true" />
-          <span>End</span>
+          <PhoneOff className="h-6 w-6" aria-hidden="true" />
+          End call
         </button>
       </div>
     </div>

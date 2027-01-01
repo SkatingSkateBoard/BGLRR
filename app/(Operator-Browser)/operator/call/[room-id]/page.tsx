@@ -38,7 +38,8 @@ import {
   CheckCircle2,
   Loader2,
 } from "lucide-react";
-
+import { usePreviewMode } from "@/lib/usePreviewMode";
+import { getEmergencyTheme } from "@/lib/emergency-theme";
 type BusyAction = "notify" | "false" | "leave" | null;
 
 export default function OperatorCallPage({
@@ -49,7 +50,8 @@ export default function OperatorCallPage({
   const searchParams = useSearchParams();
   const router = useRouter();
   const { "room-id": roomId } = use(params);
-  const token = searchParams.get("token");
+  const previewMode = usePreviewMode();
+  const token = searchParams.get("token") || (previewMode ? "preview" : null);
   const serverUrl = process.env.NEXT_PUBLIC_LIVEKIT_URL || "ws://localhost:7880";
 
   if (!token) {
@@ -73,6 +75,7 @@ export default function OperatorCallPage({
       audio={true}
       token={token}
       serverUrl={serverUrl}
+      connect={!previewMode}
       connectOptions={{ autoSubscribe: true }}
       onDisconnected={() => router.push("/operator/dashboard")}
       className="flex h-dvh flex-col bg-slate-50 font-sans text-slate-800 antialiased"
@@ -85,6 +88,9 @@ export default function OperatorCallPage({
 
 function OperatorCallInterface({ roomId }: { roomId: string }) {
   const requestId = parseInt(roomId.split("-").at(1) ?? "0", 10);
+  const previewMode = usePreviewMode();
+  const searchParams = useSearchParams();
+  const previewCategory = searchParams.get("category");
 
   const participants = useParticipants();
   const room = useRoomContext();
@@ -94,11 +100,25 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
   const [busy, setBusy] = useState<BusyAction>(null);
   const [error, setError] = useState<string | null>(null);
   const [notified, setNotified] = useState(false);
+  const [category, setCategory] = useState<string | null>(previewCategory);
+  const emergencyTheme = getEmergencyTheme(category);
   const { start, stopSession, finalize, clear } = useCallRecorder(room, requestId);
 
   // ---- Shared call presence -------------------------------------------------
   const [supabase] = useState(() => createClient());
   const [presenceChannel, setPresenceChannel] = useState<RealtimeChannel | null>(null);
+
+  useEffect(() => {
+    if (previewMode) return;
+    supabase
+      .from("tbl_emergency_req")
+      .select("category")
+      .eq("id", requestId)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (data?.category) setCategory(data.category);
+      });
+  }, [previewMode, requestId, supabase]);
 
   useEffect(() => {
     const channel = supabase.channel(`call-presence:${roomId}`, {
@@ -219,6 +239,13 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
     setBusy("notify");
     setError(null);
 
+      if (previewMode) {
+        await new Promise((resolve) => window.setTimeout(resolve, 300));
+        setNotified(true);
+        setBusy(null);
+        return;
+      }
+
     let step = "Finalizing the recording";
     try {
       const storagePath = await finalize();
@@ -311,6 +338,10 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
       )
     )
       return;
+    if (previewMode) {
+      setError("False alarms are disabled in preview mode.");
+      return;
+    }
     setBusy("false");
     setError(null);
     try {
@@ -330,7 +361,10 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div
+      className="flex min-h-0 flex-1 flex-col"
+      style={{ background: emergencyTheme.light }}
+    >
       {/* Header: always visible */}
       <header className="shrink-0 border-b border-slate-200 bg-white px-4 py-3 md:px-8">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3">

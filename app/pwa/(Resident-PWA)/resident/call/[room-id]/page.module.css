@@ -1,87 +1,93 @@
-.page,
-.errorPage {
-  color: var(--resident-ink);
-  background:
-    radial-gradient(ellipse at top, rgb(255 255 255 / 72%), transparent 48%),
-    var(--resident-surface);
-}
-
-.errorPanel {
-  border: 1px solid #d7a2a5;
-  border-radius: 1.2rem;
-  color: #832c33;
-  background: linear-gradient(145deg, #fff5f4, #ead4d5);
-  box-shadow:
-    9px 11px 22px var(--resident-shadow),
-    -5px -5px 14px var(--resident-highlight),
-    inset 1px 1px 0 rgb(255 255 255 / 80%);
-}
-
-.frame {
-  min-height: 100vh;
-  color: var(--resident-ink);
-}
-
-.header {
-  color: var(--resident-muted);
+.page {
+  color: #202733;
+  background: radial-gradient(ellipse at top, #fff, transparent 60%), #eaf0f7;
 }
 
 .callDisc {
-  border-color: var(--resident-edge);
-  color: var(--resident-accent);
-  background: linear-gradient(145deg, #f8faff, #d5deeb);
+  border: 2px solid #b7c3d1;
+  color: #28724f;
+  background: linear-gradient(145deg, #fff, #dbe4f0);
   box-shadow:
-    9px 10px 20px var(--resident-shadow),
-    -5px -5px 13px var(--resident-highlight),
-    inset 1px 1px 0 rgb(255 255 255 / 82%);
+    0 0 0 12px rgba(255, 255, 255, 0.6),
+    0 16px 34px rgba(31, 47, 70, 0.18);
 }
 
 .connected {
-  border-color: #4d9a76;
+  border-color: #28724f;
   color: #28724f;
 }
 
 .waiting {
   border-color: #c19a4e;
-  color: #8c6923;
+  color: #7a5a18;
+  animation: pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  50% { filter: drop-shadow(0 0 16px rgba(193, 154, 78, 0.75)); }
 }
 
 .title {
-  color: var(--resident-ink);
+  color: #202733;
+  font-weight: 800;
+  letter-spacing: -0.02em;
 }
 
 .lineId {
-  color: var(--resident-accent);
+  color: #0f6b66;
+  font-weight: 700;
+  letter-spacing: 0.06em;
 }
 
-.description {
-  color: var(--resident-muted);
+.description,
+.muted {
+  color: #566477;
+  line-height: 1.55;
 }
 
 .timer {
-  color: var(--resident-ink);
+  color: #202733;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 .controlButton,
 .disconnect {
-  border-color: var(--resident-edge);
-  color: var(--resident-accent);
-  background: linear-gradient(145deg, #f9fbff, #d3ddeb);
-  box-shadow:
-    5px 6px 12px var(--resident-shadow),
-    -3px -3px 9px var(--resident-highlight),
-    inset 1px 1px 0 rgb(255 255 255 / 78%);
+  min-width: 64px;
+  min-height: 64px;
+  border: 1px solid #b7c3d1;
+  color: #0f6b66;
+  background: #fff;
+  box-shadow: 0 8px 18px rgba(31, 47, 70, 0.16);
+  cursor: pointer;
+  transition: transform 0.12s;
+}
+
+.disconnect {
+  border-color: #8f222b;
+  color: #fff;
+  background: #b4232f;
 }
 
 .controlButton:active,
 .disconnect:active {
-  box-shadow:
-    inset 4px 4px 8px var(--resident-inset-shadow),
-    inset -2px -2px 5px rgb(255 255 255 / 80%);
+  transform: scale(0.95);
 }
 
-.disconnect {
-  border-color: #a42e37;
-  color: white;
-  background: linear-gradient(145deg, #eb8085, var(--resident-danger, #b4232f));
+.controlButton:focus-visible,
+.disconnect:focus-visible {
+  outline: 3px solid #0f6b66;
+  outline-offset: 3px;
+}
+
+.controlButton:disabled,
+.disconnect:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .waiting { animation: none; }
+  .controlButton,
+  .disconnect { transition: none; }
 }

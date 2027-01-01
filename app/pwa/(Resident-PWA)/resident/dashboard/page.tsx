@@ -6,10 +6,26 @@ import { isResidentVerified } from "@/app/actions/auth";
 import { getActiveEmergencyCall } from "@/app/actions/resident";
 import ReportingDashboard from "@/components/resident-comps/reporting-page";
 import { ResidentPushBanner } from "@/components/resident-comps/resident-push-banner";
+import { isPreviewRequest, usePreviewMode } from "@/lib/usePreviewMode";
 
 type VerificationStatus = "verified" | "pending" | "rejected" | null;
 
 export default function ReportingPage() {
+  const previewMode = usePreviewMode();
+
+  if (previewMode) {
+    return (
+      <>
+        <ResidentPushBanner />
+        <ReportingDashboard />
+      </>
+    );
+  }
+
+  return <AuthenticatedResidentReportingPage />;
+}
+
+function AuthenticatedResidentReportingPage() {
   const router = useRouter();
 
   const [isVerified, setIsVerified] = useState<VerificationStatus>(null);
@@ -20,6 +36,8 @@ export default function ReportingPage() {
 
   // 1. Verification
   useEffect(() => {
+    if (isPreviewRequest()) return;
+
     const checkVerification = async () => {
       const result = await isResidentVerified();
       if (result.success && result.status === "pending") {

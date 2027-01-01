@@ -159,7 +159,7 @@ export default function CallMap({
   const start: [number, number] = points[0] ?? [0, 0];
 
   return (
-    <div className="relative h-72 w-full overflow-hidden rounded-2xl">
+    <div className="relative h-[55dvh] min-h-72 w-full overflow-hidden rounded-2xl">
       <MapContainer center={start} zoom={points.length ? 16 : 2} style={{ height: '100%', width: '100%' }}>
         <TileLayer
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
