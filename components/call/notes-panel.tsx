@@ -60,8 +60,8 @@ export default function NotesPanel({ emergencyId, onResolve }: Props) {
     : 'Not saved on this device yet';
 
   return (
-    <div className="rounded-2xl bg-slate-800 p-4 text-left">
-      <div className="mb-2 flex items-center justify-between text-xs text-slate-400">
+    <div className="rounded-[26px] border border-zinc-200 bg-zinc-50 p-4 text-left text-[#0a0a0a]">
+      <div className="mb-2 flex items-center justify-between text-xs text-zinc-500">
         <span className="font-bold uppercase tracking-wider">Notes</span>
         <span>{savedLabel}</span>
       </div>
@@ -72,19 +72,19 @@ export default function NotesPanel({ emergencyId, onResolve }: Props) {
         disabled={!loaded}
         rows={6}
         placeholder="What you saw, who you spoke to, actions taken…"
-        className="w-full rounded-xl bg-slate-900 p-3 text-sm text-white placeholder:text-slate-500 outline-none disabled:opacity-60"
+        className="w-full rounded-2xl border border-zinc-200 bg-white p-3 text-sm text-[#0a0a0a] placeholder:text-zinc-400 outline-none focus:border-[#14a186] disabled:opacity-60"
       />
 
       <button
         type="button"
         onClick={() => setShowConfirm(true)}
         disabled={!loaded}
-        className="mt-3 w-full rounded-2xl bg-emerald-600 px-4 py-3 text-sm font-bold text-white disabled:opacity-60"
+        className="mt-3 w-full rounded-2xl bg-[#111] px-4 py-3 text-sm font-bold text-white hover:bg-black disabled:opacity-60"
       >
         Mark as resolved
       </button>
 
-      <p className="mt-2 text-[11px] text-slate-500">
+      <p className="mt-2 text-[11px] text-zinc-500">
         Drafts stay on this device. Notes are saved to the record only when you mark the emergency as resolved.
       </p>
 

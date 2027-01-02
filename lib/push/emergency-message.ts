@@ -32,7 +32,7 @@ function contextLines(e: EmergencyMessageInput): string[] {
   if (responder) lines.push(`Responder notes: ${clip(responder)}`);
 
   const place = e.location_label?.trim();
-  if (place) lines.push(`Location: ${clip(place)}`);
+  if (place) lines.push(`Approx. Location: ${clip(place)}`);
 
   return lines;
 }

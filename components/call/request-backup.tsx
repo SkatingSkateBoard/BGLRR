@@ -45,38 +45,40 @@ export default function RequestBackup({ emergencyId }: { emergencyId: number }) 
     <>
       {dialog}
       {sent ? (
-        <p className="rounded-2xl bg-amber-50 px-4 py-3 text-center text-sm font-bold text-amber-800">
+        <p className="rounded-2xl bg-[#14a186]/10 px-4 py-3 text-center text-sm font-bold text-[#0d8369]">
           Backup requested. Re-alerting responders until someone joins.
         </p>
       ) : !open ? (
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="w-full rounded-2xl border border-amber-300 bg-amber-50 py-3.5 text-sm font-bold text-amber-800"
+          className="w-full rounded-2xl border border-zinc-200 bg-white py-3.5 text-sm font-bold text-[#0a0a0a] hover:bg-zinc-50"
         >
           Request backup
         </button>
       ) : (
-        <div className="space-y-2 rounded-2xl bg-amber-50 p-4">
-          <label className="text-xs font-bold uppercase text-amber-900">What do you need backup for?</label>
+        <div className="space-y-2 rounded-[26px] border border-zinc-200 bg-zinc-50 p-4">
+          <label className="text-xs font-bold uppercase tracking-wide text-zinc-600">
+            What do you need backup for?
+          </label>
           <textarea
             value={note}
             onChange={(e) => setNote(e.target.value.slice(0, MAX_NOTE))}
             rows={3}
             placeholder="e.g. Second unit needed, two people trapped"
-            className="w-full rounded-xl border border-amber-200 bg-white p-3 text-sm"
+            className="w-full rounded-2xl border border-zinc-200 bg-white p-3 text-sm text-[#0a0a0a] placeholder:text-zinc-400 outline-none focus:border-[#14a186]"
           />
-          <div className="flex items-center justify-between text-xs text-amber-900">
+          <div className="flex items-center justify-between text-xs text-zinc-500">
             <span>
               {trimmed.length}/{MAX_NOTE}
             </span>
-            {error && <span className="text-red-700">{error}</span>}
+            {error && <span className="text-[#b42318]">{error}</span>}
           </div>
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               onClick={() => setOpen(false)}
-              className="rounded-xl border border-amber-300 bg-white py-2.5 text-sm font-bold text-amber-900"
+              className="rounded-2xl border border-zinc-200 bg-white py-2.5 text-sm font-bold text-zinc-600"
             >
               Cancel
             </button>
@@ -84,7 +86,7 @@ export default function RequestBackup({ emergencyId }: { emergencyId: number }) 
               type="button"
               onClick={submit}
               disabled={!trimmed || busy}
-              className="rounded-xl bg-amber-600 py-2.5 text-sm font-bold text-white disabled:opacity-50"
+              className="rounded-2xl bg-[#111] py-2.5 text-sm font-bold text-white hover:bg-black disabled:opacity-50"
             >
               {busy ? 'Sending…' : 'Send request'}
             </button>
