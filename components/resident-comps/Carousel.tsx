@@ -1,5 +1,6 @@
 "use client";
 
+import { useAppDialog } from "@/components/shared/app-dialog";
 import React, { useState } from "react";
 import {
   Carousel,
@@ -48,6 +49,7 @@ export function MyCarousel({
 }: {
   signUp: (formData: any) => Promise<{ success: boolean; error?: string }>;
 }) {
+  const { notify, dialog } = useAppDialog("resident");
   const { formData, errors, updateForm, validateStep } = useRegistrationForm();
 
   const router = useRouter();
@@ -169,7 +171,7 @@ export function MyCarousel({
       const result = await signUp(formData);
 
       if (!result.success) {
-        alert(result.error);
+        notify(result.error ?? "Sign up failed. Please try again.");
         return;
       }
 
@@ -233,6 +235,7 @@ export function MyCarousel({
 
   return (
     <div className="flex flex-col w-full mx-auto">
+      {dialog}
       {showError && (
         <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[90%] max-w-md">
           <ErrorBox message="Fix the highlighted fields before moving forward." />
