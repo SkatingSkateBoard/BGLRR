@@ -1,10 +1,12 @@
 // lib/push/backup-alert.ts
 // Sends the "backup needed" alert to every responder, in the app and on the web.
+// The alert carries the lead's note plus the incident context, so backups know what they are walking into.
 
 import * as webpush from 'web-push';
 import { createAdminClient } from '@/utils/supabase/server';
 import { channelForCategory } from '@/lib/push/channels';
 import { sendAlarm } from '@/lib/push/fcm';
+import { buildBackupAlert } from '@/lib/push/emergency-message';
 
 export async function sendBackupAlert(emergency: {
   id: number;
@@ -12,8 +14,27 @@ export async function sendBackupAlert(emergency: {
   note: string;
 }) {
   const admin = createAdminClient();
-  const title = `🆘 Backup needed — Request #${emergency.id}`;
-  const body = emergency.note;
+
+  const { data: req } = await admin
+    .from('tbl_emergency_req')
+    .select('resident_description, location_label')
+    .eq('id', emergency.id)
+    .maybeSingle();
+
+  const { data: result } = await admin
+    .from('tbl_emergency_result')
+    .select('operator_notes')
+    .eq('emergency_req_id', emergency.id)
+    .maybeSingle();
+
+  const { title, body } = buildBackupAlert({
+    id: emergency.id,
+    category: emergency.category,
+    resident_description: req?.resident_description ?? null,
+    location_label: req?.location_label ?? null,
+    operator_notes: result?.operator_notes ?? null,
+    responder_notes: emergency.note,
+  });
   const url = '/pwa/responder/dashboard';
 
   // App. Every responder gets it, resting included, the same as the repeat alerts.

@@ -30,7 +30,7 @@ type DialogState =
 // Responder: dark slate card, cyan primary button, like the responder screens.
 const STYLES = {
   operator: {
-    overlay: 'fixed inset-0 z-[80] flex items-center justify-center bg-gray-900/30 p-4',
+    overlay: 'fixed inset-0 z-[10000] flex items-center justify-center bg-gray-900/30 p-4',
     card: 'flex w-96 max-w-full flex-col gap-4 rounded-lg bg-white p-6 shadow-xl',
     title: 'text-base font-bold text-gray-900',
     body: 'text-sm text-gray-600',
@@ -42,7 +42,7 @@ const STYLES = {
     solo: '',
   },
   resident: {
-    overlay: 'fixed inset-0 z-[80] flex items-end justify-center bg-black/40 p-4 sm:items-center',
+    overlay: 'fixed inset-0 z-[10000] flex items-end justify-center bg-black/40 p-4 sm:items-center',
     card: 'flex w-full max-w-sm flex-col gap-4 rounded-[26px] border border-zinc-200 bg-white p-6 text-[#0a0a0a] shadow-2xl',
     title: 'text-lg font-bold text-[#0a0a0a]',
     body: 'text-sm leading-relaxed text-zinc-500',
@@ -54,7 +54,7 @@ const STYLES = {
     solo: 'col-span-2',
   },
   responder: {
-    overlay: 'fixed inset-0 z-[80] flex items-end justify-center bg-slate-950/70 p-4 backdrop-blur-sm sm:items-center',
+    overlay: 'fixed inset-0 z-[10000] flex items-end justify-center bg-slate-950/70 p-4 backdrop-blur-sm sm:items-center',
     card: 'flex w-full max-w-sm flex-col gap-4 rounded-3xl border border-slate-800 bg-slate-900 p-6 text-white shadow-2xl',
     title: 'text-lg font-bold text-white',
     body: 'text-sm leading-relaxed text-slate-400',

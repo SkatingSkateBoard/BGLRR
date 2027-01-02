@@ -4,11 +4,16 @@ import { useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { createClient } from '@/utils/supabase/client';
 import { savePushSubscription } from '@/app/actions/notify';
+import { getResponderAlertDetails } from '@/app/actions/responder-alert';
 
 type PopupAlert = {
   id: string;
+  mode: 'standby' | 'backup';
   category: string | null;
-  description: string | null;
+  residentDescription: string | null;
+  operatorNotes: string | null;
+  responderNotes: string | null;
+  locationLabel: string | null;
   receivedAt: Date;
 };
 
@@ -17,62 +22,109 @@ type EmergencyRow = {
   status: string;
   category: string | null;
   resident_description: string | null;
+  location_label: string | null;
   standby_notified_at: string | null;
+  backup_note: string | null;
+  backup_notified_at: string | null;
 };
 
 type OldRow = {
   id?: string;
   status?: string;
   standby_notified_at?: string | null;
+  backup_notified_at?: string | null;
 };
 
-// In-app pop-up for responders. Shows over the dashboard the moment an alert goes on standby,
-// re-opens each time the escalation re-alerts, and closes when someone claims or resolves it.
-// It also asks once, on load, for the microphone and (on the web) notifications.
+// In-app pop-up for responders. Opens when an alert goes on standby, re-opens each time the escalation
+// re-alerts, and opens again when the lead asks for backup (except for the lead). It closes when someone
+// claims or resolves the alert. Lines use the same labels as the push text.
 export default function EmergencyPopup() {
   const [alert, setAlert] = useState<PopupAlert | null>(null);
 
   useEffect(() => {
     const supabase = createClient();
 
-    const channel = supabase
-      .channel('responder-popup')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'tbl_emergency_req' },
-        (payload) => {
-          const row = payload.new as Partial<EmergencyRow>;
-          const old = (payload.old ?? {}) as OldRow;
-          const id = row.id;
-          const status = row.status;
-          if (!id || !status) return;
+    const handleChange = (payload: { new: unknown; old: unknown }) => {
+      const row = payload.new as Partial<EmergencyRow>;
+      const old = (payload.old ?? {}) as OldRow;
+      const id = row.id;
+      const status = row.status;
+      if (!id || !status) return;
 
-          setAlert((current) => {
-            if (status !== 'on-standby') {
-              // Claimed, resolved or cancelled: close only if it is the alert on screen.
-              return current?.id === id ? null : current;
-            }
+      // Backup: the lead's request sets a new backup_notified_at while the emergency is resolving.
+      const backupRequested =
+        status === 'resolving' &&
+        !!row.backup_notified_at &&
+        row.backup_notified_at !== old.backup_notified_at;
 
-            const becameStandby = old.status !== 'on-standby';
-            const repeated = !becameStandby && old.standby_notified_at !== row.standby_notified_at;
-            if (becameStandby || repeated) {
-              return {
-                id,
-                category: row.category ?? null,
-                description: row.resident_description ?? null,
-                receivedAt: new Date(),
-              };
-            }
-            return current;
+      if (backupRequested) {
+        const shown: PopupAlert = {
+          id,
+          mode: 'backup',
+          category: row.category ?? null,
+          residentDescription: row.resident_description ?? null,
+          operatorNotes: null,
+          responderNotes: row.backup_note ?? null,
+          locationLabel: row.location_label ?? null,
+          receivedAt: new Date(),
+        };
+        getResponderAlertDetails(Number(id)).then((details) => {
+          const isLead = details.success && details.isLead;
+          if (isLead) return; // The lead asked for this, so it does not pop up for them.
+          setAlert({ ...shown, operatorNotes: details.success ? details.operatorNotes : null });
+        });
+        return;
+      }
+
+      if (status === 'on-standby') {
+        const becameStandby = old.status !== 'on-standby';
+        const repeated = !becameStandby && old.standby_notified_at !== row.standby_notified_at;
+        if (becameStandby || repeated) {
+          setAlert({
+            id,
+            mode: 'standby',
+            category: row.category ?? null,
+            residentDescription: row.resident_description ?? null,
+            operatorNotes: null,
+            responderNotes: null,
+            locationLabel: row.location_label ?? null,
+            receivedAt: new Date(),
+          });
+          getResponderAlertDetails(Number(id)).then((details) => {
+            if (!details.success) return;
+            setAlert((current) =>
+              current?.id === id && current.mode === 'standby'
+                ? { ...current, operatorNotes: details.operatorNotes }
+                : current
+            );
           });
         }
-      )
+        return;
+      }
+
+      // Claimed, resolved or cancelled: close only if it is the alert on screen.
+      // A backup pop-up stays open while the emergency is still resolving.
+      setAlert((current) => {
+        if (status === 'resolving' && current?.id === id && current.mode === 'backup') return current;
+        return current?.id === id ? null : current;
+      });
+    };
+
+    const channel = supabase
+      .channel('responder-popup')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'tbl_emergency_req' }, handleChange)
       .subscribe();
 
     return () => {
       supabase.removeChannel(channel);
     };
   }, []);
+
+  const lines: { label: string; value: string }[] = [];
+  if (alert?.residentDescription) lines.push({ label: 'Resident description', value: alert.residentDescription });
+  if (alert?.operatorNotes) lines.push({ label: 'Operator notes', value: alert.operatorNotes });
+  if (alert?.responderNotes) lines.push({ label: 'Responder notes', value: alert.responderNotes });
+  if (alert?.locationLabel) lines.push({ label: 'Location', value: alert.locationLabel });
 
   return (
     <>
@@ -87,12 +139,18 @@ export default function EmergencyPopup() {
         >
           <div className="w-full max-w-sm rounded-2xl bg-white p-6 text-slate-900 shadow-2xl">
             <h2 id="emergency-popup-title" className="text-xl font-extrabold">
-              Emergency alert
+              {alert.mode === 'backup' ? 'Backup needed' : 'Emergency alert'}
             </h2>
             {alert.category && (
               <p className="mt-3 text-sm font-bold uppercase tracking-wide text-red-700">{alert.category}</p>
             )}
-            {alert.description && <p className="mt-2 text-base text-slate-700">{alert.description}</p>}
+            <div className="mt-3 flex flex-col gap-2">
+              {lines.map((line) => (
+                <p key={line.label} className="text-base text-slate-700">
+                  <span className="font-bold text-slate-900">{line.label}:</span> {line.value}
+                </p>
+              ))}
+            </div>
             <p className="mt-3 text-xs text-slate-500">
               Received: {alert.receivedAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
             </p>
