@@ -13,6 +13,7 @@ import { BlotterScreen } from "./Blotter";
 import AnalyticsDashboard from "./Analytics";
 import { OperatorAlarm } from "./OperatorAlarm";
 import { OperatorPush } from "./OperatorPush";
+import {ExportSummary} from "./ExportSummary";
 export function DashboardSideBar() {
   // CSS CLASSES
   const mainScreenClass = `
@@ -253,7 +254,7 @@ export function DashboardSideBar() {
     Residents: <RegisteredScreen />,
     "Blotter Appointments": <BlotterScreen />,
     Announcements: <AnnouncementsScreen />,
-    "Export Summary": <PlaceholderScreen title="Export Summary" />,
+    "Export Summary": <ExportSummary />,
   };
 
   const menuScreen = screens[activeTab] || <PlaceholderScreen title="Overview" />;
