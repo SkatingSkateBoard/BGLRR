@@ -1,5 +1,6 @@
 "use client";
 
+import { useAppDialog } from "@/components/shared/app-dialog";
 import { use, useState, useEffect } from "react";
 import dynamic from "next/dynamic";
 import { useSearchParams, useRouter } from "next/navigation";
@@ -127,6 +128,7 @@ export default function OperatorCallPage({
 }
 
 function OperatorCallInterface({ roomId }: { roomId: string }) {
+  const { confirm, notify, dialog } = useAppDialog("operator");
   const requestId = parseInt(roomId.split("-").at(1) ?? "0", 10);
 
   const participants = useParticipants();
@@ -284,14 +286,14 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
     };
     const handlePopState = () => {
       window.history.pushState(null, "", window.location.href);
-      alert("Please wait a moment while the call recording finishes uploading.");
+      notify("Please wait a moment while the call recording finishes uploading.");
     };
     const handleLinkClick = (e: MouseEvent) => {
       const anchor = (e.target as HTMLElement).closest("a");
       if (anchor && anchor.href && !anchor.target) {
         e.preventDefault();
         e.stopPropagation();
-        alert("Please wait a moment while the call recording finishes uploading.");
+        notify("Please wait a moment while the call recording finishes uploading.");
       }
     };
 
@@ -305,7 +307,7 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
       window.removeEventListener("popstate", handlePopState);
       document.removeEventListener("click", handleLinkClick, true);
     };
-  }, [busy]);
+  }, [busy, notify]);
 
   // ---- Derived values -------------------------------------------------------
   const isMuted = !isMicrophoneEnabled;
@@ -343,6 +345,20 @@ function OperatorCallInterface({ roomId }: { roomId: string }) {
   // then process the recording in the background.
   const handleNotify = async () => {
     if (busy || notified) return;
+
+    const noteText = notes.trim();
+    const ok = await confirm(
+      noteText
+        ? "Alert every responder on this emergency now? They will receive your notes."
+        : "Alert every responder on this emergency now? No notes have been written yet.",
+      {
+        title: "Notify responders?",
+        confirmLabel: "Notify responders",
+        detail: noteText || undefined,
+      },
+    );
+    if (!ok) return;
+
     setBusy("notify");
     setError(null);
 
@@ -418,6 +434,7 @@ const handleFalseAlarm = async () => {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {dialog}
       {/* Top bar */}
       <header className="shrink-0 border-b border-slate-200 bg-white px-4 py-3 md:px-8">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-3">

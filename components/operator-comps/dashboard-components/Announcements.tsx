@@ -1,5 +1,6 @@
 "use client";
 
+import { useAppDialog } from "@/components/shared/app-dialog";
 import { useEffect, useState } from "react";
 import { DynamicIcon } from "lucide-react/dynamic";
 import { AnnouncementListItems } from "./announcement-sub/AnnouncementListItems";
@@ -98,6 +99,7 @@ const errorMessage = (err: unknown) =>
   err instanceof Error ? err.message : String(err);
 
 export function AnnouncementsScreen() {
+  const { confirm, notify, dialog } = useAppDialog("operator");
   // Fit count is reported by the list, the same as before.
   const maxItemsPerPage = 99;
   const [fitCount, setFitCount] = useState(maxItemsPerPage);
@@ -213,7 +215,7 @@ export function AnnouncementsScreen() {
     const trimmedTitle = title.trim();
     const trimmedDescription = description.trim();
     if (!trimmedTitle || !trimmedDescription) {
-      alert("Title and description are required.");
+      notify("Title and description are required.");
       return;
     }
     if (
@@ -221,7 +223,7 @@ export function AnnouncementsScreen() {
       releaseMode === "scheduled" &&
       Number.isNaN(new Date(scheduledDateTime).getTime())
     ) {
-      alert("Pick a release date and time.");
+      notify("Pick a release date and time.");
       return;
     }
 
@@ -261,14 +263,14 @@ export function AnnouncementsScreen() {
       }
     } catch (err) {
       console.error("Failed to save announcement:", errorMessage(err));
-      alert("Could not save announcement: " + errorMessage(err));
+      notify("Could not save announcement: " + errorMessage(err));
     } finally {
       setIsSubmitting(false);
     }
   };
 
   const handleDelete = async (id: number) => {
-    if (!window.confirm("Delete this announcement?")) return;
+    if (!(await confirm("Delete this announcement?", { title: "Delete announcement", confirmLabel: "Delete", danger: true }))) return;
     try {
       await deleteAnnouncementAction(id);
       setAnnouncements((prev) => prev.filter((item) => item.id !== id));
@@ -276,12 +278,13 @@ export function AnnouncementsScreen() {
       if (selectedId === id) setSelectedId(null);
     } catch (err) {
       console.error("Failed to delete announcement:", errorMessage(err));
-      alert("Could not delete announcement: " + errorMessage(err));
+      notify("Could not delete announcement: " + errorMessage(err));
     }
   };
 
   return (
     <div className={mainScreenClass}>
+      {dialog}
       <div
         className={`${screenContentClass} grid-rows-[0fr_auto_minmax(0,1fr)]!`}
       >

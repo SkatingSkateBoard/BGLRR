@@ -1,5 +1,6 @@
 "use client";
 
+import { useAppDialog } from "@/components/shared/app-dialog";
 import * as React from "react";
 import {
   CalendarClock,
@@ -124,6 +125,7 @@ function sortKey(item: BlotterRow): string {
 }
 
 export function BlotterCalendar() {
+  const { confirm, notify, dialog } = useAppDialog("operator");
   const [ym, setYm] = React.useState<YearMonth>(currentYearMonth);
   const [items, setItems] = React.useState<BlotterRow[]>([]);
   const [blocked, setBlocked] = React.useState<Set<string>>(new Set());
@@ -241,9 +243,10 @@ export function BlotterCalendar() {
     if (
       nextBlocked &&
       dayAppointments.length > 0 &&
-      !confirm(
+      !(await confirm(
         `${dayAppointments.length} appointment${dayAppointments.length === 1 ? " is" : "s are"} already scheduled on this day. Blocking it will not cancel ${dayAppointments.length === 1 ? "it" : "them"}. Block anyway?`,
-      )
+        { title: "Block this date?", confirmLabel: "Block anyway", danger: true },
+      ))
     ) {
       return;
     }
@@ -255,11 +258,11 @@ export function BlotterCalendar() {
       const res = await setBlockedDateAction({ date: key, blocked: nextBlocked });
       if (!res.success) {
         applyBlocked(key, !nextBlocked); // roll back
-        alert(res.error);
+        notify(res.error);
       }
     } catch {
       applyBlocked(key, !nextBlocked);
-      alert("Could not update this date. Please try again.");
+      notify("Could not update this date. Please try again.");
     } finally {
       setTogglingDay(null);
     }
@@ -272,6 +275,7 @@ export function BlotterCalendar() {
 
   return (
     <div className="flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden rounded-2xl border border-gray-200/80 bg-white shadow-sm lg:flex-row">
+      {dialog}
       {/* CALENDAR */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {/* TOOLBAR */}

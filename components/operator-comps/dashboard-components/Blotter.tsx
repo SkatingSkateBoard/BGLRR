@@ -1,5 +1,6 @@
 "use client";
 
+import { useAppDialog } from "@/components/shared/app-dialog";
 import * as React from "react";
 import {
   CalendarClock,
@@ -158,12 +159,13 @@ function residentDisplayName(blotter: BlotterRow): string {
     : `Resident ID: ${blotter.resident_id}`;
 }
 
-function reportError(context: string, err: unknown) {
-  const message = err instanceof Error ? err.message : "Unexpected error";
-  alert(`${context}: ${message}`);
-}
-
 export function BlotterScreen() {
+  const { confirm, notify, dialog } = useAppDialog("operator");
+
+  const reportError = (context: string, err: unknown) => {
+    const message = err instanceof Error ? err.message : "Unexpected error";
+    notify(`${context}: ${message}`);
+  };
   const [view, setView] = React.useState<ViewMode>("list");
   const [activeTab, setActiveTab] = React.useState<ActiveTab>("all");
   const [blotters, setBlotters] = React.useState<BlotterRow[]>([]);
@@ -282,7 +284,7 @@ export function BlotterScreen() {
         appointmentTime: scheduleTime,
       });
       if (!res.success) {
-        alert(`Could not schedule appointment: ${res.error}`);
+        notify(`Could not schedule appointment: ${res.error}`);
         return;
       }
       mergeUpdatedRow(res.data);
@@ -320,7 +322,7 @@ export function BlotterScreen() {
         rejectionReason: reason,
       });
       if (!res.success) {
-        alert(`Could not reject blotter: ${res.error}`);
+        notify(`Could not reject blotter: ${res.error}`);
         return;
       }
       mergeUpdatedRow(res.data);
@@ -335,13 +337,13 @@ export function BlotterScreen() {
   // ---- Completion (scheduled only, including past-due ones the operator attended) ----
 
   const handleComplete = async (id: number) => {
-    if (!confirm("Mark this blotter as completed?")) return;
+    if (!(await confirm("Mark this blotter as completed?", { title: "Complete blotter", confirmLabel: "Mark completed" }))) return;
 
     setCompletingId(id);
     try {
       const res = await completeBlotterAction(id);
       if (!res.success) {
-        alert(`Could not complete blotter: ${res.error}`);
+        notify(`Could not complete blotter: ${res.error}`);
         return;
       }
       mergeUpdatedRow(res.data);
@@ -355,13 +357,13 @@ export function BlotterScreen() {
   // ---- Deletion (expired only, re-checked on the server) ----
 
   const handleDelete = async (id: number) => {
-    if (!confirm("Delete this expired blotter? This can't be undone.")) return;
+    if (!(await confirm("Delete this expired blotter? This can't be undone.", { title: "Delete blotter", confirmLabel: "Delete", danger: true }))) return;
 
     setDeletingId(id);
     try {
       const res = await deleteBlotterAction(id);
       if (!res.success) {
-        alert(`Could not delete blotter: ${res.error}`);
+        notify(`Could not delete blotter: ${res.error}`);
         return;
       }
       setBlotters((prev) => prev.filter((item) => item.id !== id));
@@ -401,6 +403,7 @@ export function BlotterScreen() {
 
   return (
     <div className="flex h-full min-h-0 w-full min-w-0 flex-col gap-5 p-6">
+      {dialog}
       {/* HEADER */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">

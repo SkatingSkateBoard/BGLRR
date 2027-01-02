@@ -1,5 +1,6 @@
 "use client";
 
+import { useAppDialog } from "@/components/shared/app-dialog";
 import * as React from "react";
 import { useTransition, useMemo, useCallback } from "react";
 import { useRouter } from "next/navigation";
@@ -111,6 +112,7 @@ const MAX_ITEMS_PER_PAGE = 99;
 type MapFocus = { lat: number; lng: number; nonce: number };
 
 export function EmergenciesScreen() {
+  const { notify, dialog } = useAppDialog("operator");
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
 
@@ -412,7 +414,7 @@ export function EmergenciesScreen() {
         `/operator/call/${result.roomId}?token=${encodeURIComponent(result.livekitToken)}`,
       );
     } else {
-      alert("No call room was returned.");
+      notify("No call room was returned.");
     }
   }
 
@@ -424,15 +426,13 @@ export function EmergenciesScreen() {
         const result = await acceptEmergencyRequest(requestId);
 
         if (!result.success) {
-          alert(`Could not claim request: ${result.error}`);
+          notify(`Could not claim request: ${result.error}`);
           return;
         }
 
         goToCall(result);
       } catch (error) {
-        alert(
-          error instanceof Error ? error.message : "Error taking this request",
-        );
+        notify(error instanceof Error ? error.message : "Error taking this request");
       }
     });
   }
@@ -445,13 +445,13 @@ export function EmergenciesScreen() {
         const result = await joinEmergencyCall(requestId);
 
         if (!result.success) {
-          alert(`Could not join call: ${result.error}`);
+          notify(`Could not join call: ${result.error}`);
           return;
         }
 
         goToCall(result);
       } catch (error) {
-        alert(error instanceof Error ? error.message : "Error joining this call");
+        notify(error instanceof Error ? error.message : "Error joining this call");
       }
     });
   }
@@ -475,6 +475,7 @@ export function EmergenciesScreen() {
 
   return (
     <div className={mainScreenClass}>
+      {dialog}
       <div
         className={`${screenContentClass} grid-rows-[minmax(0,1.2fr)_minmax(0,1fr)]!`}
       >

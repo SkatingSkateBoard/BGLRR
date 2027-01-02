@@ -67,6 +67,19 @@ export default function ResolveConfirm({ notes, onConfirm, onCancel }: Props) {
             The resident&apos;s call will end. You can add a photo of the cleared scene first.
           </p>
 
+          <div className="mt-4 rounded-xl bg-slate-50 p-3">
+            <p className="text-xs font-bold uppercase tracking-wider text-slate-500">Your notes</p>
+            {notes.trim() ? (
+              <p className="mt-1 max-h-32 overflow-y-auto whitespace-pre-wrap text-sm text-slate-800">
+                {notes}
+              </p>
+            ) : (
+              <p className="mt-1 text-sm font-semibold text-amber-700">
+                No notes written. Are you sure you want to resolve without notes?
+              </p>
+            )}
+          </div>
+
           <input
             ref={inputRef}
             type="file"

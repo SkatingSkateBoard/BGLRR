@@ -1,5 +1,6 @@
 "use client";
 
+import { useAppDialog } from "@/components/shared/app-dialog";
 import { useEffect, useMemo, useState, type WheelEvent } from "react";
 import { DynamicIcon } from "lucide-react/dynamic";
 import { createClient } from "@/utils/supabase/client";
@@ -54,6 +55,7 @@ const formatDate = (value?: string | null) =>
     : "N/A";
 
 export function RegisteredScreen() {
+  const { notify, dialog } = useAppDialog("operator");
   const supabase = createClient();
 
   const [residents, setResidents] = useState<Resident[]>([]);
@@ -247,7 +249,7 @@ export function RegisteredScreen() {
       setResidents((prev) => prev.filter((r) => r.id !== id));
       setSelectedId(null);
     } catch (err) {
-      alert(`Failed to complete action: ${err}`);
+      notify(`Failed to complete action: ${err}`);
     } finally {
       setBusyId(null);
       closeAction();
@@ -273,6 +275,7 @@ export function RegisteredScreen() {
 
   return (
     <div className={mainScreenClass}>
+      {dialog}
       <div
         className={`${screenContentClass} col-span-3 xl:col-span-2 grid-rows-[0.3fr_auto_minmax(0,7fr)]!`}
       >
