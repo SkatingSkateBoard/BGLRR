@@ -65,11 +65,21 @@ export function formatAgo(iso: string, nowMs: number) {
 }
 
 // Re-renders on an interval so relative times stay current.
-export function useNow(intervalMs = 15000) {
+export function useNow(intervalMs = 1000) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), intervalMs);
-    return () => clearInterval(timer);
+    const tick = () => setNow(Date.now());
+    tick();
+    const timer = setInterval(tick, intervalMs);
+    // Background tabs and sleeping phones throttle timers, so refresh when the page is shown again.
+    const onVisible = () => {
+      if (document.visibilityState === "visible") tick();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [intervalMs]);
   return now;
 }

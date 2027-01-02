@@ -151,7 +151,7 @@ export default function AnalyticsDashboard() {
   const today = todayManila();
   const currentYear = Number(today.slice(0, 4));
 
-  const [mode, setMode] = useState<FilterMode>('day');
+  const [mode, setMode] = useState<FilterMode>('month');
   const [year, setYear] = useState(currentYear);
   const [month, setMonth] = useState(Number(today.slice(5, 7)));
   const [day, setDay] = useState(today);
